@@ -35,6 +35,15 @@
 #                 may also be given as the first argument
 #   REUSE         "1" boot against an existing overlay instead of recreating it
 #   QEMU_EXTRA    extra QEMU arguments
+#   AUX_DISK_SIZE_GB  when set, create a fresh qcow2 aux disk of this size
+#                 in GiB next to the root snapshot, format it ext2 (no
+#                 partition table) offline through qemu-nbd + nbdfuse, and
+#                 attach it as a second virtio-blk device (virtio mode only).
+#                 The image is wiped and reformatted on every run.
+#   AUX_IMG       aux disk path (default img/tmp/hurd.vm.aux.qcow2)
+#   AUX_SLOT      PCI slot of the aux virtio-blk device (default 0x9;
+#                 keep it ≡ 1 mod 4 so it routes through PIRQ A / IRQ 10
+#                 like the root disk at 0x5)
 
 set -euo pipefail
 
@@ -49,6 +58,9 @@ RAM_MB="${RAM_MB:-2048}"
 MODE="${1:-${MODE:-virtio}}"
 REUSE="${REUSE:-0}"
 QEMU_EXTRA="${QEMU_EXTRA:-}"
+AUX_DISK_SIZE_GB="${AUX_DISK_SIZE_GB:-}"
+AUX_IMG="${AUX_IMG:-${REPO_ROOT}/img/tmp/hurd.vm.aux.qcow2}"
+AUX_SLOT="${AUX_SLOT:-0x9}"
 CPU_NUM=1
 
 SSH_KEY_DIR="${SSH_KEY_DIR:-${REPO_ROOT}/img/keys}"
@@ -79,6 +91,103 @@ if [[ "$REUSE" != "1" ]]; then
     # The snapshot is throwaway, so repair it before boot instead of
     # letting the guest trip over the stale bitmaps of a previous run.
     bash "$SCRIPT_DIR/scripts/fsck_qcow2.sh" --repair "$TMPIMG"
+fi
+
+# ---------------------------------------------------------------------------
+# Aux disk: a fresh ext2 disk attached as a second virtio-blk device.
+# Only prepared when AUX_DISK_SIZE_GB is set; without it the VM boots with
+# the root disk alone, exactly as before.
+# ---------------------------------------------------------------------------
+# mkfs.ext2 cannot write into a qcow2 file, so the same trick as
+# fsck_qcow2.sh applies: qemu-nbd serves the image on a Unix socket and
+# nbdfuse exposes the served content as a plain file; mkfs then writes
+# through that file and every write lands in the qcow2.  The filesystem
+# spans the whole disk without a partition table, which matches how the
+# guest attaches a translator to the raw device node.
+# Teardown for prepare_aux_disk (also its EXIT trap): unmount the nbdfuse
+# view, stop its daemons, and remove the temp dir.  nbdfuse 1.x registers
+# the mount at the PARENT directory of the virtual file, so the parent is
+# the real mount point; the file path and the lazy unmount stay as
+# fallbacks.  Killing the nbdfuse daemon also detaches the mount.
+cleanup_aux() {
+    if [[ -n "${AUX_DISK:-}" ]]; then
+        fusermount3 -u "$(dirname "$AUX_DISK")" 2>/dev/null \
+            || fusermount3 -u "$AUX_DISK" 2>/dev/null \
+            || fusermount3 -uz "$(dirname "$AUX_DISK")" 2>/dev/null \
+            || true
+        [[ -n "${AUX_NFUSE_PID:-}" ]] && kill "$AUX_NFUSE_PID" 2>/dev/null || true
+    fi
+    [[ -n "${AUX_QNBD_PID:-}" ]] && kill "$AUX_QNBD_PID" 2>/dev/null || true
+    rm -rf "${AUX_TMP:-}" 2>/dev/null || true
+}
+
+prepare_aux_disk() {
+    if ! [[ "$AUX_DISK_SIZE_GB" =~ ^[1-9][0-9]*$ ]]; then
+        echo "hurd_vm: AUX_DISK_SIZE_GB must be a positive integer, got '$AUX_DISK_SIZE_GB'" >&2
+        exit 2
+    fi
+    for tool in qemu-img qemu-nbd nbdfuse mkfs.ext2; do
+        if ! command -v "$tool" >/dev/null 2>&1; then
+            echo "hurd_vm: $tool is required to prepare the aux disk" >&2
+            exit 1
+        fi
+    done
+
+    rm -f "$AUX_IMG"
+    qemu-img create -f qcow2 "$AUX_IMG" "${AUX_DISK_SIZE_GB}G" >/dev/null
+    echo "hurd_vm: created aux disk $AUX_IMG (${AUX_DISK_SIZE_GB} GiB), formatting ext2..."
+
+    # State is global on purpose: the EXIT trap may fire after this
+    # function returned, when its locals are gone.
+    AUX_TMP="$(mktemp -d)"
+    AUX_SOCK="$AUX_TMP/nbd.sock"
+    AUX_DISK="$AUX_TMP/disk.raw"
+    AUX_QNBD_PID=""
+    AUX_NFUSE_PID=""
+    trap cleanup_aux EXIT
+
+    qemu-nbd -k "$AUX_SOCK" -f qcow2 "$AUX_IMG" > "$AUX_TMP/qemu-nbd.log" 2>&1 &
+    AUX_QNBD_PID=$!
+    for i in $(seq 1 50); do
+        [[ -S "$AUX_SOCK" ]] && break
+        sleep 0.2
+    done
+    if [[ ! -S "$AUX_SOCK" ]]; then
+        echo "hurd_vm: qemu-nbd did not create its socket" >&2
+        cat "$AUX_TMP/qemu-nbd.log" >&2
+        exit 1
+    fi
+
+    nbdfuse "$AUX_DISK" --unix "$AUX_SOCK" > "$AUX_TMP/nbdfuse.log" 2>&1 &
+    AUX_NFUSE_PID=$!
+    for i in $(seq 1 50); do
+        [[ -f "$AUX_DISK" ]] && break
+        sleep 0.2
+    done
+    if [[ ! -f "$AUX_DISK" ]]; then
+        echo "hurd_vm: nbdfuse did not create its file" >&2
+        cat "$AUX_TMP/nbdfuse.log" >&2
+        exit 1
+    fi
+
+    # -F: format a regular file; -O ^has_journal: match the Hurd root
+    # image, whose ext2 has no journal (Hurd's ext2fs ignores it).
+    mkfs.ext2 -q -F -O ^has_journal -L aux "$AUX_DISK"
+    # Push the writes through nbdfuse and qemu-nbd into the qcow2 before
+    # the daemons are stopped.
+    sync
+
+    cleanup_aux
+    trap - EXIT
+    echo "hurd_vm: aux disk formatted: $AUX_IMG"
+}
+
+if [[ -n "$AUX_DISK_SIZE_GB" ]]; then
+    if [[ "$MODE" != "virtio" ]]; then
+        echo "hurd_vm: AUX_DISK_SIZE_GB is only supported in virtio mode" >&2
+        exit 2
+    fi
+    prepare_aux_disk
 fi
 
 # ---------------------------------------------------------------------------
@@ -204,6 +313,14 @@ select_grub_entry
 
 boot_virtio() {
     echo "hurd_vm: virtio mode: virtio-blk root + virtio-net (SSH on $SSH_HOST:$SSH_PORT)..."
+    local aux_args=( )
+    if [[ -n "$AUX_DISK_SIZE_GB" ]]; then
+        echo "hurd_vm: aux disk $AUX_IMG on virtio-blk slot $AUX_SLOT"
+        aux_args=(
+            -drive "if=none,id=vd1,file=$AUX_IMG,format=qcow2,cache=writeback"
+            -device "virtio-blk-pci,drive=vd1,disable-legacy=off,addr=$AUX_SLOT"
+        )
+    fi
     qemu-system-x86_64 \
         -enable-kvm -cpu host \
         -smp $CPU_NUM -m "${RAM_MB}M" \
@@ -212,6 +329,7 @@ boot_virtio() {
         -drive "if=none,id=vd0,file=$TMPIMG,format=qcow2,cache=writeback" \
         -device "virtio-blk-pci,drive=vd0,disable-legacy=off,addr=0x5" \
         -device "virtio-balloon-pci,disable-legacy=off,addr=0x7" \
+        "${aux_args[@]}" \
         -monitor unix:"${TMP_DIR}/hurd-vm-monitor.sock",server,nowait \
         ${QEMU_EXTRA:+$QEMU_EXTRA} \
         -nographic
