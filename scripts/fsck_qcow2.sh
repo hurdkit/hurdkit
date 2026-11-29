@@ -21,6 +21,11 @@
 #              (default; exits 0 when the filesystem is clean)
 #   --repair   fix the filesystem, then verify that it is clean
 #
+# With ALL_DISK=1 in the environment the image is checked as a whole:
+# the partition table lookup is skipped and e2fsck opens the raw disk
+# content directly.  Use it for unpartitioned disks such as the VM's
+# aux scratch disk: ALL_DISK=1 fsck_qcow2.sh image.qcow2
+#
 # The image must not be in use elsewhere: qemu-nbd takes an exclusive lock
 # on it.
 
@@ -55,12 +60,22 @@ if [[ ! -f "$IMG" ]]; then
     exit 1
 fi
 
-for tool in e2fsck qemu-img partx; do
-    if ! command -v "$tool" >/dev/null 2>&1; then
-        echo "$tool is required to check the filesystem" >&2
-        exit 1
-    fi
-done
+if [[ "${ALL_DISK:-0}" == "1" ]]; then
+    # The whole disk is one filesystem (no partition table to walk).
+    for tool in e2fsck qemu-img; do
+        if ! command -v "$tool" >/dev/null 2>&1; then
+            echo "$tool is required to check the filesystem" >&2
+            exit 1
+        fi
+    done
+else
+    for tool in e2fsck qemu-img partx; do
+        if ! command -v "$tool" >/dev/null 2>&1; then
+            echo "$tool is required to check the filesystem" >&2
+            exit 1
+        fi
+    done
+fi
 
 # The image format is needed for qemu-nbd; the file name gives no hint.
 # The format is parsed from the plain output instead of the JSON output,
@@ -160,10 +175,16 @@ else
 fi
 
 # The name under which e2fsck opens the partition inside the disk file:
-# "<disk file>?offset=<byte offset of the partition>".
-if ! PART_FILE="$(partition_target "$DISK_FILE" "$PART_NUM")"; then
+# "<disk file>?offset=<byte offset of the partition>".  With ALL_DISK=1
+# the raw disk file itself is the target (unpartitioned image).
+if [[ "${ALL_DISK:-0}" == "1" ]]; then
+    PART_FILE="$DISK_FILE"
+    TARGET_DESC="whole disk"
+elif ! PART_FILE="$(partition_target "$DISK_FILE" "$PART_NUM")"; then
     echo "Partition $PART_NUM not found in $IMG" >&2
     exit 1
+else
+    TARGET_DESC="partition $PART_NUM"
 fi
 
 if [[ "$MODE" == "check" ]]; then
@@ -187,7 +208,7 @@ fi
 #
 # e2fsck exits with 1 when it corrected errors and with 2 when it corrected
 # errors and the filesystem should be rebooted; both are success here.
-echo "Repairing partition $PART_NUM of $IMG"
+echo "Repairing $TARGET_DESC of $IMG"
 set +e
 e2fsck -fy "$PART_FILE"
 FSCK_RC=$?

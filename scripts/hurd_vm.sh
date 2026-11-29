@@ -39,7 +39,9 @@
 #                 in GiB next to the root snapshot, format it ext2 (no
 #                 partition table) offline through qemu-nbd + nbdfuse, and
 #                 attach it as a second virtio-blk device (virtio mode only).
-#                 The image is wiped and reformatted on every run.
+#   AUX_REUSE     "1" keep the existing aux image instead of wiping it:
+#                 it is fsck-repaired through the same path as the root
+#                 snapshot, so content survives across boots
 #   AUX_IMG       aux disk path (default img/tmp/hurd.vm.aux.qcow2)
 #   AUX_SLOT      PCI slot of the aux virtio-blk device (default 0x9;
 #                 keep it ≡ 1 mod 4 so it routes through PIRQ A / IRQ 10
@@ -59,6 +61,7 @@ MODE="${1:-${MODE:-virtio}}"
 REUSE="${REUSE:-0}"
 QEMU_EXTRA="${QEMU_EXTRA:-}"
 AUX_DISK_SIZE_GB="${AUX_DISK_SIZE_GB:-}"
+AUX_REUSE="${AUX_REUSE:-0}"
 AUX_IMG="${AUX_IMG:-${REPO_ROOT}/img/tmp/hurd.vm.aux.qcow2}"
 AUX_SLOT="${AUX_SLOT:-0x9}"
 CPU_NUM=1
@@ -133,53 +136,66 @@ prepare_aux_disk() {
         fi
     done
 
-    rm -f "$AUX_IMG"
-    qemu-img create -f qcow2 "$AUX_IMG" "${AUX_DISK_SIZE_GB}G" >/dev/null
-    echo "hurd_vm: created aux disk $AUX_IMG (${AUX_DISK_SIZE_GB} GiB), formatting ext2..."
+    if [[ "$AUX_REUSE" == "1" && -f "$AUX_IMG" ]]; then
+        echo "hurd_vm: reusing aux disk $AUX_IMG"
+    else
+        rm -f "$AUX_IMG"
+        qemu-img create -f qcow2 "$AUX_IMG" "${AUX_DISK_SIZE_GB}G" >/dev/null
+        echo "hurd_vm: created aux disk $AUX_IMG (${AUX_DISK_SIZE_GB} GiB), formatting ext2..."
 
-    # State is global on purpose: the EXIT trap may fire after this
-    # function returned, when its locals are gone.
-    AUX_TMP="$(mktemp -d)"
-    AUX_SOCK="$AUX_TMP/nbd.sock"
-    AUX_DISK="$AUX_TMP/disk.raw"
-    AUX_QNBD_PID=""
-    AUX_NFUSE_PID=""
-    trap cleanup_aux EXIT
+        # State is global on purpose: the EXIT trap may fire after this
+        # function returned, when its locals are gone.
+        AUX_TMP="$(mktemp -d)"
+        AUX_SOCK="$AUX_TMP/nbd.sock"
+        AUX_DISK="$AUX_TMP/disk.raw"
+        AUX_QNBD_PID=""
+        AUX_NFUSE_PID=""
+        trap cleanup_aux EXIT
 
-    qemu-nbd -k "$AUX_SOCK" -f qcow2 "$AUX_IMG" > "$AUX_TMP/qemu-nbd.log" 2>&1 &
-    AUX_QNBD_PID=$!
-    for i in $(seq 1 50); do
-        [[ -S "$AUX_SOCK" ]] && break
-        sleep 0.2
-    done
-    if [[ ! -S "$AUX_SOCK" ]]; then
-        echo "hurd_vm: qemu-nbd did not create its socket" >&2
-        cat "$AUX_TMP/qemu-nbd.log" >&2
-        exit 1
+        qemu-nbd -k "$AUX_SOCK" -f qcow2 "$AUX_IMG" > "$AUX_TMP/qemu-nbd.log" 2>&1 &
+        AUX_QNBD_PID=$!
+        for i in $(seq 1 50); do
+            [[ -S "$AUX_SOCK" ]] && break
+            sleep 0.2
+        done
+        if [[ ! -S "$AUX_SOCK" ]]; then
+            echo "hurd_vm: qemu-nbd did not create its socket" >&2
+            cat "$AUX_TMP/qemu-nbd.log" >&2
+            exit 1
+        fi
+
+        nbdfuse "$AUX_DISK" --unix "$AUX_SOCK" > "$AUX_TMP/nbdfuse.log" 2>&1 &
+        AUX_NFUSE_PID=$!
+        for i in $(seq 1 50); do
+            [[ -f "$AUX_DISK" ]] && break
+            sleep 0.2
+        done
+        if [[ ! -f "$AUX_DISK" ]]; then
+            echo "hurd_vm: nbdfuse did not create its file" >&2
+            cat "$AUX_TMP/nbdfuse.log" >&2
+            exit 1
+        fi
+
+        # -F: format a regular file; -O ^has_journal: match the Hurd root
+        # image, whose ext2 has no journal (Hurd's ext2fs ignores it).
+        mkfs.ext2 -q -F -O ^has_journal -L aux "$AUX_DISK"
+        # Push the writes through nbdfuse and qemu-nbd into the qcow2 before
+        # the daemons are stopped.
+        sync
+
+        cleanup_aux
+        trap - EXIT
+        echo "hurd_vm: aux disk formatted: $AUX_IMG"
     fi
 
-    nbdfuse "$AUX_DISK" --unix "$AUX_SOCK" > "$AUX_TMP/nbdfuse.log" 2>&1 &
-    AUX_NFUSE_PID=$!
-    for i in $(seq 1 50); do
-        [[ -f "$AUX_DISK" ]] && break
-        sleep 0.2
-    done
-    if [[ ! -f "$AUX_DISK" ]]; then
-        echo "hurd_vm: nbdfuse did not create its file" >&2
-        cat "$AUX_TMP/nbdfuse.log" >&2
-        exit 1
-    fi
-
-    # -F: format a regular file; -O ^has_journal: match the Hurd root
-    # image, whose ext2 has no journal (Hurd's ext2fs ignores it).
-    mkfs.ext2 -q -F -O ^has_journal -L aux "$AUX_DISK"
-    # Push the writes through nbdfuse and qemu-nbd into the qcow2 before
-    # the daemons are stopped.
-    sync
-
-    cleanup_aux
-    trap - EXIT
-    echo "hurd_vm: aux disk formatted: $AUX_IMG"
+    # The same fsck path as the root snapshot, over the whole
+    # partition-less disk.  Two dirty states need it: an image left by a
+    # hard VM kill, and a fresh mkfs whose final superblock write (the
+    # one marking the fs clean) was lost when the qemu-nbd teardown
+    # raced its writeback cache — the guest then refuses a writable
+    # mount.  e2fsck -fn does not see the state flag, so only --repair
+    # clears it; --repair also verifies the result.
+    ALL_DISK=1 bash "$SCRIPT_DIR/scripts/fsck_qcow2.sh" --repair "$AUX_IMG"
 }
 
 if [[ -n "$AUX_DISK_SIZE_GB" ]]; then
