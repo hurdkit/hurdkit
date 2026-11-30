@@ -129,6 +129,7 @@ LOCK_FILE     := $(IMG_DIR)/.build.lock
 .PHONY: verify-vm hurd-build
 .PHONY: gnumach-kernel smp-kernel up-kernel 9pfs fetch-3p hurd-servers
 .PHONY: virtio-blk virtio-blk-test virtio-net virtio-net-test
+.PHONY: virtio-9p-multi-test
 .PHONY: virtio-net-image virtio-net-connectivity-test
 .PHONY: virtio-bench-image virtio-bench-vnet-image virtio-bench hurd-vm-image
 .PHONY: run-smp-tests run-up-tests smp-image up-image
@@ -392,6 +393,15 @@ virtio-irq-stress: 9pfs virtio-9p $(TEST_IMG)
 	SSH_HOST="$(SSH_HOST)" SSH_PORT="$(SSH_PORT)" REUSE="$(REUSE)" \
 		VIRTIO_DIR="$(VIRTIO_DIR)" BASE_IMG="$(abspath $(TEST_IMG))" \
 		MODE=stress bash scripts/virtio_test.sh
+# Two virtio-9p shares in one guest: one host directory and one mount
+# tag each, two translators, two mounts.  Proves that the driver picks
+# the device carrying the tag it was asked for, so the two shares stay
+# separate (see scripts/virtio_9p_multi_test.sh).
+virtio-9p-multi-test: 9pfs virtio-9p $(TEST_IMG)
+	$(MKDIR_P) $(TMP_DIR) $(SHARE_DIR)
+	SSH_HOST="$(SSH_HOST)" SSH_PORT="$(SSH_PORT)" REUSE="$(REUSE)" \
+		VIRTIO_DIR="$(VIRTIO_DIR)" BASE_IMG="$(abspath $(TEST_IMG))" \
+		bash scripts/virtio_9p_multi_test.sh
 # Boot the guest with QEMU's virtio-balloon device and run the balloon
 # matrix: driver selftest, a host-driven inflate/deflate round trip
 # through the QEMU monitor (two-sided: guest status, device-model traces),

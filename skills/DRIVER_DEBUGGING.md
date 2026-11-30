@@ -115,6 +115,39 @@ order:
    structures into the serial log, and guest-physical = VA -
    0xffffffff80000000 (`KERNEL_MAP_BASE` in the gnumach x86_64 build).
 
+## PCI slot to interrupt line map (QEMU pc machine)
+
+QEMU routes the i440fx PCI interrupt lines by slot, and the guest sees
+only two usable lines for PCI devices:
+
+- IRQ 10: slots 0x5, 0x6, 0x9, 0xa, 0xd, 0xe
+- IRQ 11: slots 0x3 (the e1000's default slot), 0x4, 0x7, 0x8, 0xb, 0xc, 0xf
+- IRQ 9: the ACPI bridge (0x1); IRQ 14/15: the IDE disks
+
+So a second virtio device cannot get a line of its own: either it
+shares IRQ 10 with the first one, or it shares IRQ 11 with the network.
+Prefer IRQ 10 for test devices, so a wedged line costs the devices
+under test and not the SSH control channel -- a wedge on IRQ 11 takes
+the network down with it and the harness goes blind.  The mapping is
+readable with the monitor: `info pci` prints each device's IRQ and pin.
+
+## Killing a virtio translator wedges the guest (SIGKILL)
+
+`kill -9` on a virtio translator leaves the device running: nobody
+resets it and nobody reads its interrupt status register, so the
+device's INTx line stays asserted.  On a shared line that wedges the
+guest's interrupt handling -- the guest stops answering SSH entirely
+(the serial log shows no progress either).  Removing the translator
+(`settrans -c NODE ''`) or a SIGTERM are safe: the virtio-9p driver
+resets the device in its signal handler, which releases the line and
+gives the device back to the next driver.
+
+Do not put a SIGKILL of a translator into a test matrix: it takes the
+whole guest down, and the harness then reports a timeout instead of
+the cause.  The driver refuses a device whose status says another
+driver owns it (EBUSY, `--force` overrides it), so a translator that
+died hard leaves a device that only `--force` can reclaim.
+
 ## The shared-IRQ-line wedge (open issue)
 
 Under add/remove churn with virtio-9p sharing IRQ 11 with the e1000,
