@@ -49,7 +49,8 @@ CPU_COUNT="${CPU_COUNT:-4}"
 MEMORY="${MEMORY:-2G}"
 
 RUN_APT_UPGRADE="${RUN_APT_UPGRADE:-0}"
-GUEST_PACKAGES="${GUEST_PACKAGES:-curl python3 gdb}"
+GUEST_PACKAGES="${GUEST_PACKAGES:-curl python3 gdb git}"
+GUEST_RM_PACKAGES="${GUEST_RM_PACKAGES:-xorg* libx11* x11* emacs* font* libgdk* fortune* dconf*}"
 CUSTOM_OVERLAY="${CUSTOM_OVERLAY:-}"
 
 KNOWN_STAGES="accounts packages kernel"

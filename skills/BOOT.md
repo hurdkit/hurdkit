@@ -18,7 +18,6 @@ Use this skill whenever work touches the Hurd disk image or its boot path:
 - `scripts/prepare_base.sh` - offline changes applied to a copy of the raw image.
 - `scripts/partition.sh` - finds a partition inside a disk image by its byte offset
   (sourced by the preparation and the repair script).
-- `scripts/provision_base.sh` - boots the guest and runs the provisioning.
 - `scripts/provision_guest.py` - drives the guest over SSH (login, commands, poweroff).
 - `scripts/provision_stage.sh` - applies one provisioning stage to an image
   and writes a new image layered on top of it (staged variants).
@@ -177,12 +176,7 @@ and installs the SSH keys; the `packages` stage installs `GUEST_PACKAGES`
 `accounts packages`. The base image itself is never provisioned in place,
 so it always means the same thing: the raw offline-prepared OS image.
 
-### Stage 5 - legacy single-image provisioning (`scripts/provision_base.sh`)
 
-`provision_base.sh <base.qcow2> [ssh_port]` provisions a **private copy** of the
-base image and only replaces the base when everything succeeded. It is the
-pre-stage flow, kept for manual single-image provisioning; the Makefile
-drives the stage chain above instead.
 
 1. `qemu-img convert` the base into `img/.provision.XXXXXX.qcow2`.
 2. Boot that copy with QEMU (`if=ide`, `-device e1000`, user networking with
@@ -233,8 +227,8 @@ configuration files (`--force-confold`).
 
 The installation of the packages is **not** part of the upgrade and runs on
 every provisioning. The list comes from `GUEST_PACKAGES` in the `Makefile`
-(`curl python3 gdb` by default) and is passed through
-`scripts/provision_base.sh` to the driver. The check is by command
+(`curl python3 gdb` by default) and is passed to the driver.
+The check is by command
 (`command -v`), so the installation is skipped when every package is already
 there: a provisioning of an already provisioned image stays a no-op, and a
 package that is added to the list reaches the images that were provisioned
@@ -276,9 +270,9 @@ raw -> prepared base -> accounts -> packages -> kernel -> (drivers) -> ...
 ```
 
 `provision_stage.sh <stage> <in.qcow2> <out.qcow2> [ssh_port]` boots the
-input image in a throwaway overlay (the same skeleton as
-`provision_base.sh`: KVM detection, port-open wait, bounded poweroff wait,
-bounded SSH login retries), runs `provision_guest.py` with `STAGES=<stage>`,
+input image in a throwaway overlay (KVM detection, port-open wait,
+bounded poweroff wait, bounded SSH login retries), runs
+`provision_guest.py` with `STAGES=<stage>`,
 repairs the filesystem offline and promotes the overlay to the output image.
 A failed or interrupted stage never touches the input image: only a
 successful run replaces the output, through renaming the finished overlay
@@ -802,7 +796,7 @@ Facts established while investigating this:
 - The metadata itself is intact; only the bookkeeping is stale, so
   `e2fsck -fy` repairs the image completely (a second `e2fsck -fn` then exits 0).
 
-That is why `scripts/provision_base.sh` repairs the filesystem offline after the
+That is why `scripts/repair_filesystem.sh` repairs the filesystem offline after the
 guest has powered off. The repair works on the image itself, through
 `qemu-nbd` -> `nbdfuse`, with `e2fsck` opening the partition by its offset,
 so no conversion to a raw file is needed.
@@ -824,7 +818,7 @@ so no conversion to a raw file is needed.
 ### Change the root password
 
 Set `ROOT_PASSWORD` in the `Makefile`. It is passed to `prepare_base.sh`
-(offline hash) and to `provision_base.sh` (SSH login). Changing it requires a
+(offline hash) and to `provision_guest.py` (SSH login). Changing it requires a
 fresh base image: `rm -f img/hurd.base.qcow2 && make base && make provision`.
 
 ### Add or change offline file edits
@@ -883,7 +877,7 @@ the meantime.
 
 `SSH_PORT` in the `Makefile` is the port on the host that is forwarded to port
 22 in the guest; the guest's sshd always listens on 22. The network device is
-`-device e1000` in `Makefile` and in `scripts/provision_base.sh`; the Hurd image
+`-device e1000` in `Makefile` and in `scripts/provision_stage.sh`; the Hurd image
 has no virtio driver, so keep the emulated e1000 or add another driver to the
 guest.
 

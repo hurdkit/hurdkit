@@ -3,9 +3,7 @@
 
 The script logs in as root, prepares the apt sources of the guest, renames
 the user account of the image, installs the SSH keys of the accounts and,
-when it is asked to, runs the package upgrade. It does the same work as
-the expect script that used to live in scripts/provision_base.sh, but
-without the quoting games of expect and Tcl.
+when it is asked to, runs the package upgrade.
 
 The configuration comes from the environment:
 
@@ -19,7 +17,7 @@ The configuration comes from the environment:
     RUN_APT_UPGRADE   "1" runs "apt-get update" and "apt-get upgrade"
                       (packages stage only)
     GUEST_PACKAGES    the packages that the guest gets (packages stage;
-                      default "curl python3 gdb")
+    GUEST_RM_PACKAGES the packages that the guest removes
     CUSTOM_KERNEL     path to a host-side gnumach ELF binary to ship in
                       the overlay as the boot kernel of the guest
                       (kernel stage; optional)
@@ -80,8 +78,8 @@ STOCK_KERNEL = "/boot/gnumach-1.8-amd64-up.gz"
 #
 #   accounts: rename the account of the image, set the passwords,
 #             install the SSH keys ("image with sshd/account changes")
-#   packages: prune the apt sources, install GUEST_PACKAGES, optionally
-#             upgrade ("image with apt packages")
+#   packages: prune the apt sources, remove GUEST_RM_PACKAGES, install GUEST_PACKAGES,
+#             optionally upgrade ("image with apt packages")
 #   kernel:   copy the CUSTOM_OVERLAY directory and/or the CUSTOM_KERNEL
 #             boot kernel into the guest filesystem ("image with custom
 #             kernel, custom drivers, init scripts etc")
@@ -331,6 +329,44 @@ def hold_hurd_dev(session):
     )
     if status != 0:
         raise GuestError("The hurd-dev package is not held")
+
+
+def remove_packages(session, packages):
+    """Remove the packages that the guest does not need.
+
+    The removal runs before GUEST_PACKAGES are installed, so that a
+    package named in both lists ends up installed.  apt purge drops the
+    packages together with their configuration files, and --autoremove
+    removes the dependencies that nothing else still needs.  The
+    removal does not need the package lists of the archive: it operates
+    on the packages that dpkg records as installed.
+    """
+    if not packages:
+        print("No packages to remove.", flush=True)
+        return
+
+    print(f"Removing {' and '.join(packages)}...", flush=True)
+    status = session.run_command(
+        "DEBIAN_FRONTEND=noninteractive apt-get -y "
+        "-o Dpkg::Options::=--force-confold "
+        "purge --autoremove " + " ".join(packages),
+        "apt_purge",
+    )
+    if status != 0:
+        print(f"apt-get purge failed with status {status}", flush=True)
+        print(
+            "The output of the failed command is in "
+            "/tmp/provision_apt_purge.log in the guest",
+            flush=True,
+        )
+        raise GuestError(f"apt-get purge failed with status {status}")
+
+    for package in packages:
+        status = session.run_command(
+            f"dpkg -s {package} >/dev/null 2>&1", f"verify_removed_{package}"
+        )
+        if status == 0:
+            raise GuestError(f"{package} is still installed after the removal")
 
 
 def install_packages(session, packages):
@@ -737,12 +773,15 @@ def stage_accounts(session, password, key_dir):
     return install_authorized_keys(session, key_dir)
 
 
-def stage_packages(session, run_apt_upgrade, packages):
-    """Stage "packages": prune the apt sources, install GUEST_PACKAGES
-    and optionally upgrade.  The installation runs on every invocation
-    (a package added to the list reaches images provisioned before it
-    was added); the marker only gates the upgrade."""
+def stage_packages(session, run_apt_upgrade, packages, rm_packages):
+    """Stage "packages": prune the apt sources, remove GUEST_RM_PACKAGES,
+    install GUEST_PACKAGES and optionally upgrade.  The removal runs
+    before the installation, so that a package named in both lists ends
+    up installed.  The installation runs on every invocation (a package
+    added to the list reaches images provisioned before it was added);
+    the marker only gates the upgrade."""
     disable_unreleased_suite(session)
+    remove_packages(session, rm_packages)
     install_packages(session, packages)
 
     if session.run_command("test -f /root/.provisioned", "marker") == 0:
@@ -788,7 +827,8 @@ def main():
     port = int(os.environ.get("SSH_PORT", "2222"))
     password = os.environ.get("ROOT_PASSWORD", "")
     run_apt_upgrade = os.environ.get("RUN_APT_UPGRADE", "0") == "1"
-    packages = os.environ.get("GUEST_PACKAGES", "curl python3 gdb").split()
+    packages = os.environ.get("GUEST_PACKAGES", "curl python3 gdb git").split()
+    rm_packages = os.environ.get("GUEST_RM_PACKAGES", "xorg* libx11* x11* emacs* font* libgdk* fortune* dconf*").split()
     custom_kernel = os.environ.get("CUSTOM_KERNEL", "")
     custom_overlay = os.environ.get("CUSTOM_OVERLAY", "")
     key_dir = os.environ.get("SSH_KEY_DIR", "img/keys")
@@ -812,7 +852,7 @@ def main():
         if "accounts" in stages:
             key_pairs = stage_accounts(session, password, key_dir)
         if "packages" in stages:
-            stage_packages(session, run_apt_upgrade, packages)
+            stage_packages(session, run_apt_upgrade, packages, rm_packages)
         if "kernel" in stages:
             stage_kernel(session, custom_kernel, custom_overlay)
         for account, private_key in key_pairs:
