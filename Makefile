@@ -27,7 +27,23 @@ WORK_IMG      := $(IMG_DIR)/hurd.work.img
 # on top of it (accounts -> packages -> kernel), so rebuilding the base
 # never silently drops the provisioning, and the test harnesses can take
 # their CoW snapshots from the stage that matches what they need.
+#
+# All modifications happen on the qcow2 base (built from a temporary raw
+# copy).  The downloaded .img is only ever read: it may be a symlink to
+# an image shared between several checkouts, and every step below treats
+# it as read-only (extraction is skipped while it exists, preparation
+# copies it and refuses source == work, verification opens it read-only).
 BASE_IMG      := $(IMG_DIR)/hurd.base.qcow2
+# Fingerprint of the inputs that produced the base image (same inputs:
+# existing base is reused as is, however old it is; different inputs:
+# the base is rebuilt).  Stored beside the base as a sidecar so that a
+# base copied or linked in from another checkout can be recognised and
+# adopted ("make adopt-base").  ?= so the whole family can be shared
+# between checkouts at once: BASE_IMG=../img/hurd.base.qcow2 BASE_FP=...
+BASE_FP       ?= $(BASE_IMG).fp
+# Force a base rebuild even when the fingerprint matches.  The check is
+# skipped with FORCE_BASE=1 (the preparation script's --force).
+FORCE_BASE    ?= 0
 TMP_DIR       := $(IMG_DIR)/tmp
 MEMORY        := 2G
 CPU_COUNT     := 4
@@ -121,8 +137,9 @@ RM            := rm -f
 # the same image files and corrupt them.
 LOCK          := flock
 LOCK_FILE     := $(IMG_DIR)/.build.lock
+SHA256SUM     ?= sha256sum
 
-.PHONY: all download check base accounts packages kernel provision stage
+.PHONY: all download check base check-base adopt-base accounts packages kernel provision stage
 .PHONY: run run-nokvm ssh ssh-peon
 .PHONY: clean distclean clean-images rebuild no-rebuild-touch
 .PHONY: toolchain toolchain-clean toolchain-docker
@@ -151,29 +168,156 @@ check: $(IMG_TAR)
 # Download the image only
 download: check
 
-# Extract the raw image from the tarball if missing
+# Extract the raw image from the tarball if missing.  When the raw image
+# already exists (a regular file or a symlink to a shared image) the
+# extraction is skipped entirely: the shared file must never be
+# overwritten, replaced or written through.
 $(EXTRACT_STAMP): $(IMG_TAR)
-	$(TAR) -xJf $< -C $(IMG_DIR)
+	@if [ -e "$(RAW_IMG)" ] || [ -L "$(RAW_IMG)" ]; then \
+		echo "extract: $(RAW_IMG) already present (shared or previously extracted), skipping extraction"; \
+	else \
+		$(TAR) -xJf $< -C $(IMG_DIR); \
+	fi
 	touch $@
 
-# Prepare the raw image offline (GRUB serial console, passwords, sshd
-# configuration), then convert it to a qcow2 base image.
-base: $(BASE_IMG)
+# Fingerprint of everything that determines the base image content: the
+# downloaded source image (by content hash, so a shared/symlinked source
+# is recognised wherever it lives), the preparation scripts and the root
+# password (the password itself is never stored, only its hash together
+# with the other inputs).  The source is hashed on every run, which
+# streams a few GiB read-only; when the recorded fingerprint's stat key
+# (inode, size, mtime of the resolved source file) still matches, the
+# recorded hash is trusted instead and the run stays instant.  A changed
+# stat key always re-hashes, so a replaced source can never be mistaken
+# for the recorded one; the only trust assumption is that an unchanged
+# inode/size/mtime means unchanged content, which holds for a pristine
+# downloaded image that nothing here ever writes to.
+define BASE_FP_BODY
+version=$(VERSION)
+md5=$(MD5_SUM)
+src_stat=$$(stat -Lc '%i %s %Y' $(RAW_IMG) 2>/dev/null)
+src_sha_recorded=$$(sed -n 's/^source_sha256=//p' $(BASE_FP) 2>/dev/null | head -n 1)
+src_stat_recorded=$$(sed -n 's/^source_stat=//p' $(BASE_FP) 2>/dev/null | head -n 1)
+if [ -n "$$src_stat" ] && [ "$$src_stat" = "$$src_stat_recorded" ] && [ -n "$$src_sha_recorded" ]; then
+	source_sha256=$$src_sha_recorded
+else
+	source_sha256=$$($(SHA256SUM) $(RAW_IMG) 2>/dev/null | cut -d' ' -f1)
+fi
+prepare_sha256=$$(cat scripts/prepare_base.sh scripts/partition.sh | $(SHA256SUM) | cut -d' ' -f1)
+password_sha256=$$(printf '%s' '$(ROOT_PASSWORD)' | $(SHA256SUM) | cut -d' ' -f1)
+qemu_img=$$(qemu-img --version 2>/dev/null | head -n 1)
+printf '%s\n' "version=$$version" "md5=$$md5" "source_stat=$$src_stat" "source_sha256=$$source_sha256" "prepare_sha256=$$prepare_sha256" "password_sha256=$$password_sha256" "qemu_img=$$qemu_img"
+endef
+export BASE_FP_BODY
 
-# The image is built in a temporary file and moved into place, so that an
-# interrupted build never leaves a partially written base image behind.
-# The preparation scripts are prerequisites, so that changing them rebuilds
-# the base image. Every prerequisite is a real file: a phony prerequisite
-# would rebuild the base image, and discard its provisioning, on every
-# "make run" and "make provision".
-$(BASE_IMG): $(EXTRACT_STAMP) scripts/prepare_base.sh scripts/partition.sh
-	@echo "Building base image $@"
+# Prepare the raw image offline (GRUB serial console, passwords, sshd
+# configuration), then convert it to a qcow2 base image.  All writes land
+# on the raw work copy and on the qcow2 base; the downloaded $(RAW_IMG)
+# is only read (it may be a symlink to a shared image).  The phony
+# .base-build below runs the fingerprint comparison (reuse / adopt /
+# rebuild); the plain file target keeps its timestamp role for the
+# staged chain.
+base: .base-build $(BASE_IMG)
+
+# The base build:
+#   * Reuses the existing base when its fingerprint (see BASE_FP_BODY)
+#     still matches the current inputs.  Timestamps alone never force a
+#     rebuild, so touching a preparation script, or a base copied or
+#     linked in from another checkout, does not discard the staged
+#     chain.  A fingerprints-less base is adopted: it is verified with
+#     scripts/check_base.sh (read-only) and, when it passes and matches
+#     the current scripts and password, the fingerprint is recorded
+#     beside it instead of rebuilding.
+#   * Otherwise rebuilds: prepare_base.sh (which itself skips a work
+#     image that already passes its checks) writes a temporary raw copy
+#     derived from the pristine source, qemu-img converts it to qcow2 in
+#     a temporary file, and only the finished image is moved into place
+#     with its fingerprint.  A symlinked BASE_IMG is refused by default
+#     (moving over it would replace the shared file): unlink it first
+#     with "make adopt-base" or a manual rm.  Set FORCE_BASE=1 to
+#     rebuild regardless of the fingerprint.
+# The fingerprint decides reuse for a direct "make base", not timestamps:
+# the phony .base-build recipe below runs whenever the base is targeted
+# explicitly (make base, and the stage chain on its first build).  It is
+# deliberately NOT a prerequisite of $(BASE_IMG): a phony prerequisite
+# would run this recipe on every invocation that merely mentions the
+# base downstream -- including an up-to-date "make hurd-vm-image" whose
+# packages image already exists -- which recomputes the fingerprint (and
+# hashes the multi-GiB source whenever its stat cache misses) for
+# nothing.  Instead $(BASE_IMG) keeps plain file prerequisites (its
+# recipe calls .base-build), so an up-to-date chain skips the base
+# entirely, while a missing or stale base (newer script) still rebuilds;
+# and "make base" names .base-build directly so it always runs the
+# fingerprint comparison.  trade-off: an input change that touches no
+# prerequisite timestamp (a replaced source with an old mtime, a changed
+# ROOT_PASSWORD passed on the command line) is only caught by that
+# explicit run, not by an incremental chain build; "make base" or
+# "make check-base" remains the check.
+.PHONY: .base-build
+$(BASE_IMG): $(EXTRACT_STAMP) scripts/prepare_base.sh scripts/partition.sh scripts/check_base.sh
+	$(MAKE) .base-build
+
+.base-build: $(EXTRACT_STAMP)
 	@$(MKDIR_P) $(IMG_DIR)
-	@$(LOCK) $(LOCK_FILE) sh -c 'set -e; \
+	@printf '%s\n' "$$BASE_FP_BODY" | sh > $(BASE_FP).tmp
+	@$(LOCK) $(LOCK_FILE) sh -c 'set -eu; \
+		BASE="$(BASE_IMG)"; FP="$(BASE_FP)"; TMPFP="$(BASE_FP).tmp"; \
+		if [ "$(FORCE_BASE)" != "1" ] && [ -f "$$BASE" ] && [ -f "$$FP" ] && cmp -s "$$FP" "$$TMPFP"; then \
+			echo "base: fingerprint matches, reusing $$BASE as is"; \
+			rm -f "$$TMPFP"; \
+			exit 0; \
+		fi; \
+		if [ "$(FORCE_BASE)" != "1" ] && [ -f "$$BASE" ] && [ ! -f "$$FP" ]; then \
+			echo "base: $$BASE has no fingerprint yet, verifying it before adopting ..."; \
+			if ROOT_PASSWORD=$(ROOT_PASSWORD) bash scripts/check_base.sh "$$BASE" $(ROOT_PASSWORD) && cat "$$TMPFP" > "$$FP"; then \
+				echo "base: adopted $$BASE (fingerprint recorded in $$FP)"; \
+				rm -f "$$TMPFP"; \
+				exit 0; \
+			fi; \
+			echo "base: $$BASE did not verify as prepared for the current inputs; rebuilding it" >&2; \
+		elif [ -f "$$BASE" ] && [ -f "$$FP" ]; then \
+			echo "base: inputs changed since $$BASE was built; rebuilding it"; \
+		fi; \
+		if [ -L "$$BASE" ]; then \
+			echo "base: $$BASE is a symlink; refusing to replace the shared file. Use make adopt-base to use it as is, or unlink it first to rebuild a local base" >&2; \
+			exit 1; \
+		fi; \
+		echo "Building base image $$BASE"; \
 		ROOT_PASSWORD=$(ROOT_PASSWORD) bash scripts/prepare_base.sh $(RAW_IMG) $(WORK_IMG); \
 		$(QEMU_IMG) convert -f raw -O qcow2 $(WORK_IMG) $(WORK_IMG).qcow2; \
-		mv -f $(WORK_IMG).qcow2 $@; \
-		rm -f $(WORK_IMG)'
+		mv -f $(WORK_IMG).qcow2 "$$BASE"; \
+		rm -f $(WORK_IMG); \
+		cat "$$TMPFP" > "$$FP"; rm -f "$$TMPFP"'
+
+# Verify the base image without modifying it (and without converting it:
+# scripts/check_base.sh serves it read-only over NBD).  Needs
+# qemu-nbd/nbdfuse for a qcow2; a raw base is checked in place.
+check-base:
+	@if [ ! -f "$(BASE_IMG)" ]; then \
+		echo "check-base: $(BASE_IMG) not found (build it with '\''make base'\'', or adopt an existing one with '\''make adopt-base'\'')" >&2; \
+		exit 1; \
+	fi
+	@ROOT_PASSWORD=$(ROOT_PASSWORD) bash scripts/check_base.sh $(BASE_IMG) $(ROOT_PASSWORD)
+
+# Adopt a base image that already exists (copied or symlinked in, with no
+# fingerprint beside it) after verifying it read-only: records today's
+# fingerprint beside it and marks it up to date, instead of rebuilding.
+# Refuses an image that does not verify for the current scripts and root
+# password; symlink the shared base as $(BASE_IMG) first, for example:
+#   ln -s /path/to/shared/hurd.base.qcow2 img/hurd.base.qcow2
+#   make adopt-base
+adopt-base:
+	@printf '%s\n' "$$BASE_FP_BODY" | sh > $(BASE_FP).tmp
+	@$(LOCK) $(LOCK_FILE) sh -c 'set -eu; \
+		if [ ! -f "$(BASE_IMG)" ]; then \
+			echo "adopt-base: $(BASE_IMG) not found; symlink or copy a prepared base there first" >&2; \
+			exit 1; \
+		fi; \
+		echo "adopt-base: verifying $(BASE_IMG) (read-only) ..."; \
+		ROOT_PASSWORD=$(ROOT_PASSWORD) bash scripts/check_base.sh $(BASE_IMG) $(ROOT_PASSWORD); \
+		cat $(BASE_FP).tmp > "$(BASE_FP)"; \
+		touch "$(BASE_IMG)"; \
+		echo "adopt-base: $(BASE_IMG) adopted; fingerprint recorded in $(BASE_FP)"'
 
 # The staged provisioning chain, exposed stage by stage: each stage is its
 # own qcow2 layered on the previous one, so "base" always stays the raw
@@ -744,7 +888,7 @@ clean:
 
 # Remove all generated images but keep the downloaded tarball
 clean-images:
-	$(RM) $(IMG_DIR)/*.qcow2 $(IMG_DIR)/*.img $(IMG_DIR)/.extracted
+	$(RM) $(IMG_DIR)/*.qcow2 $(IMG_DIR)/*.img $(IMG_DIR)/*.fp $(IMG_DIR)/.extracted
 	$(RM) -r $(TMP_DIR)
 
 # Touch the staged chain images (base, accounts, packages) so that editing

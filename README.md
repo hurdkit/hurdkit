@@ -42,7 +42,9 @@ The 3p source checkouts (`mig`, `gnumach`, `glibc`, `hurd`, `9pfs`, `libpciacces
 
 | Target | What it does |
 |---|---|
-| `make base` | Build the raw OS base image `img/hurd.base.qcow2` (offline preparation only: no accounts, no SSH keys, no guest packages) |
+| `make base` | Build the raw OS base image `img/hurd.base.qcow2` (offline preparation only: no accounts, no SSH keys, no guest packages). Reuses an existing base whose input fingerprint still matches; the downloaded `.img` is only ever read, so it can be a symlink shared between checkouts |
+| `make check-base` | Verify `img/hurd.base.qcow2` is a prepared base (read-only, no conversion): GRUB serial console, sshd drop-in, root password |
+| `make adopt-base` | Adopt an existing base (copied or symlinked in from another checkout) after verifying it read-only; records its fingerprint instead of rebuilding |
 | `make accounts` / `make packages` | Build the staged images on top of it: `hurd.accounts.qcow2` (accounts + SSH keys), then `hurd.packages.qcow2` (+ guest packages such as gdb) |
 | `make provision` | Alias for `accounts packages` (kept for the old provision-the-base habit; the base image itself is never provisioned in place) |
 | `make run` | Boot from an overlay of the raw base; log in with the root password |
@@ -67,6 +69,32 @@ failed stage never touches its input, and `base` always means the same
 thing: the raw prepared image with no accounts or keys. Every stage is its
 own qcow2 file, so the intermediates stay visible and a rebuilt base
 propagates through the chain instead of being folded into one image.
+
+### Sharing the downloaded image and the base
+
+All modifications happen on the qcow2 base image, never on the downloaded
+raw image. The `.img` is only ever read (copy, hash, read-only checks), so
+it can safely be a symlink to one file shared between several checkouts:
+extraction is skipped while it exists, `prepare_base.sh` refuses
+`source == work` (by path, symlink or inode) and a symlinked work image, and
+verification opens everything read-only.
+
+`make base` decides reuse by a fingerprint stored beside the base
+(`img/hurd.base.qcow2.fp`): the source image hash, the preparation scripts
+and the root password. Note the fingerprint deliberately hashes the *inputs*,
+not the qcow2 — two builds of the same inputs legitimately differ (the shadow
+hash uses a random salt, debugfs stamps inode times), so equal output hashes
+must never be expected. Timestamps alone never force a rebuild. To share a
+base built elsewhere:
+
+```sh
+ln -s /path/to/shared/hurd.base.qcow2 img/hurd.base.qcow2
+make adopt-base   # verifies it read-only (no conversion) and records the fingerprint
+make check-base   # re-verify at any time
+```
+
+A symlinked base is never replaced by a rebuild; unlink it first if you want
+a local rebuild (`FORCE_BASE=1 make base` forces one).
 
 The provisioning steps (identical for the stage chain and the legacy
 single-image flow in `scripts/provision_base.sh`):

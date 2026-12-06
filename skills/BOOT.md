@@ -95,7 +95,27 @@ image out of date and re-extract it on every invocation.
 ### Stage 2 - offline preparation (`scripts/prepare_base.sh`)
 
 `prepare_base.sh <source.raw> <work.raw> [root_password]` never touches the
-downloaded image. It copies it to `img/hurd.work.img` and edits the copy:
+downloaded image. It copies it to `img/hurd.work.img` and edits the copy.
+The source is only ever read, so it may be a symlink to an image shared
+between checkouts: `source == work` (by path, symlink or inode) and a
+symlinked work path are refused outright, because the destination is
+truncated before filling and would otherwise destroy the pristine source.
+When the work image already exists and passes the verification below for the
+same root password, it is kept untouched (re-running the preparation is then
+free); `--force` rebuilds it regardless. All writes land on the copy and,
+after conversion, on the qcow2 base — never on the `.img`.
+
+`prepare_base.sh --check <image.raw> [root_password]` is the read-only form
+of that verification (exit 0 when prepared): GRUB serial console, zero menu
+timeout and `console=com0` (plus the kernel it names being present),
+`/etc/default/grub` and the sshd drop-in byte-identical to the generated
+contents, and `/etc/shadow` keeping nine fields per line with a root hash
+that recomputes from its stored salt for the given password. Note the salt:
+any hash *of the right password* passes, so two from-scratch builds differ
+byte-wise; never compare built bases by output hash. For a qcow2,
+`scripts/check_base.sh` (the `make check-base` / `make adopt-base` helper)
+serves it read-only over NBD like `fsck_qcow2.sh` — no raw conversion copy —
+and runs the same check through the exposed raw file.
 
 1. `cp --reflink=never` the raw image: a real copy, not a reflink (see
    pitfall 41).
@@ -818,8 +838,11 @@ so no conversion to a raw file is needed.
 ### Change the root password
 
 Set `ROOT_PASSWORD` in the `Makefile`. It is passed to `prepare_base.sh`
-(offline hash) and to `provision_guest.py` (SSH login). Changing it requires a
-fresh base image: `rm -f img/hurd.base.qcow2 && make base && make provision`.
+(offline hash) and to `provision_guest.py` (SSH login). The base fingerprint
+includes the password hash, so a changed password is detected automatically
+and the next `make base` rebuilds: `make base && make provision` (remove the
+old base first only if it is a symlink to a shared file, which is never
+replaced automatically).
 
 ### Add or change offline file edits
 
