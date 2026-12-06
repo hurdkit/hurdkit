@@ -579,11 +579,17 @@ $(HURD_VM_IMG): $(TEST_IMG) scripts/provision_stage.sh scripts/provision_guest.p
 	# Prefer <target>.static when it exists (matches storeio.static).
 	# exec is the exception: cfg/grub.cfg starts it as
 	# "module /lib/ld-x86-64.so.1 exec /hurd/exec", so the dynamic loader
-	# loads it, and ld.so cannot load a static binary.  Shipping
-	# exec.static there leaves the exec task dying silently right after
-	# the bootstrap, before it can announce itself to ext2fs.
+	# loads it, and ld.so cannot load a static binary.  Ship the freshly
+	# built dynamic exec (not Debian's, which crashes Go binaries at exec
+	# time by handing them a stack pointer one past the mapped stack
+	# region), but never exec.static.
 	for s in $(HURD_SERVERS_SUBDIRS); do \
-	    if [ "$$s" = exec ] || [ "$$s" = storeio ]; then continue; fi; \
+	    if [ "$$s" = storeio ]; then continue; fi; \
+	    if [ "$$s" = exec ]; then \
+	        cp $(BUILD)/hurd-servers/exec/exec "$(HURD_OVERLAY_DIR)/hurd/exec" || exit 1; \
+	        chmod 755 "$(HURD_OVERLAY_DIR)/hurd/exec" || exit 1; \
+	        continue; \
+	    fi; \
 	    b=$(BUILD)/hurd-servers/$$s/$$s; \
 	    if [ -f "$$b.static" ]; then \
 	        cp "$$b.static" "$(HURD_OVERLAY_DIR)/hurd/$$s" || exit 1; \
