@@ -176,7 +176,14 @@ def _ssh_transfer(op, nbytes, chunk):
     is identical across backends and the comparison stays fair.  Returns
     (bytes actually transferred, elapsed seconds, error detail or None)."""
     count = nbytes // chunk
-    cmd = ["ssh", "-o", "BatchMode=yes", "-i", vh.SSH_KEY,
+    # StrictHostKeyChecking/UserKnownHostsFile mirror virtio_boot_lib.sh:
+    # the guest host key regenerates per boot on the same forwarded port,
+    # so the default known_hosts fatally rejects every boot after the
+    # first ("Host key verification failed").
+    cmd = ["ssh", "-o", "BatchMode=yes",
+           "-o", "StrictHostKeyChecking=no",
+           "-o", "UserKnownHostsFile=/dev/null",
+           "-i", vh.SSH_KEY,
            "-p", str(vh.SSH_PORT), f"root@{vh.SSH_HOST}"]
     if op == "tx":
         cmd.append(f"dd if=/dev/zero bs={chunk} count={count} 2>/dev/null")
