@@ -584,10 +584,15 @@ virtio-net-test: virtio-net $(TEST_IMG)
 # Build a guest image whose primary network interface is virtio-net (replacing
 # e1000): stages the virtio-net binary and a matching /etc/network/interfaces
 # into the packages image via CUSTOM_OVERLAY.
-virtio-net-image: virtio-net $(TEST_IMG)
+virtio-net-image: virtio-net $(TEST_IMG) $(BUILD)/hurd-servers/.stamp
 	$(MKDIR_P) $(TMP_DIR)/vnet-overlay/hurd $(TMP_DIR)/vnet-overlay/etc/network
 	cp $(VIRTIO_NET_DIR)/virtio-net $(TMP_DIR)/vnet-overlay/hurd/virtio-net
 	chmod 755 $(TMP_DIR)/vnet-overlay/hurd/virtio-net
+	# Stage the freshly built pfinet too: without this the image silently
+	# runs the packages image's Debian pfinet and pfinet changes never
+	# reach the connectivity/bench guests (image provenance trap).
+	cp $(BUILD)/hurd-servers/pfinet/pfinet $(TMP_DIR)/vnet-overlay/hurd/pfinet
+	chmod 755 $(TMP_DIR)/vnet-overlay/hurd/pfinet
 	printf '%s\n' \
 	  '# This file describes the network interfaces available on your system' \
 	  '# and how to activate them. For more information, see interfaces(5).' \
@@ -625,11 +630,15 @@ virtio-net-connectivity-test: virtio-net-image
 # at boot.
 virtio-bench-image: $(IMG_DIR)/hurd.bench.qcow2
 
-$(IMG_DIR)/hurd.bench.qcow2: $(TEST_IMG) scripts/provision_stage.sh scripts/provision_guest.py $(BUILD)/hurd/storeio/storeio.static $(VIRTIO_DIR)/virtio-9p 3p/9pfs/9pfs $(BUILD)/gnumach-kernel/gnumach
+$(IMG_DIR)/hurd.bench.qcow2: $(TEST_IMG) scripts/provision_stage.sh scripts/provision_guest.py $(BUILD)/hurd/storeio/storeio.static $(VIRTIO_DIR)/virtio-9p 3p/9pfs/9pfs $(BUILD)/gnumach-kernel/gnumach $(BUILD)/hurd-servers/.stamp
 	rm -rf $(TMP_DIR)/bench-overlay
 	$(MKDIR_P) $(TMP_DIR)/bench-overlay/hurd
 	cp $(BUILD)/hurd/storeio/storeio.static $(TMP_DIR)/bench-overlay/hurd/storeio-fixed
 	chmod 755 $(TMP_DIR)/bench-overlay/hurd/storeio-fixed
+	# Stage the freshly built pfinet (provenance trap: otherwise the bench
+	# guest runs the packages image's Debian pfinet; see virtio-net-image).
+	cp $(BUILD)/hurd-servers/pfinet/pfinet $(TMP_DIR)/bench-overlay/hurd/pfinet
+	chmod 755 $(TMP_DIR)/bench-overlay/hurd/pfinet
 	cp $(VIRTIO_DIR)/virtio-9p $(TMP_DIR)/bench-overlay/hurd/virtio-9p
 	chmod 755 $(TMP_DIR)/bench-overlay/hurd/virtio-9p
 	cp 3p/9pfs/9pfs $(TMP_DIR)/bench-overlay/hurd/9pfs
@@ -645,11 +654,14 @@ $(IMG_DIR)/hurd.bench.qcow2: $(TEST_IMG) scripts/provision_stage.sh scripts/prov
 # driver under test.  Used by the net-vnet leg of `make virtio-bench MODE=net`.
 virtio-bench-vnet-image: $(IMG_DIR)/hurd.bench-vnet.qcow2
 
-$(IMG_DIR)/hurd.bench-vnet.qcow2: $(TEST_IMG) scripts/provision_stage.sh scripts/provision_guest.py $(VIRTIO_NET_DIR)/virtio-net $(BUILD)/gnumach-kernel/gnumach
+$(IMG_DIR)/hurd.bench-vnet.qcow2: $(TEST_IMG) scripts/provision_stage.sh scripts/provision_guest.py $(VIRTIO_NET_DIR)/virtio-net $(BUILD)/gnumach-kernel/gnumach $(BUILD)/hurd-servers/.stamp
 	rm -rf $(TMP_DIR)/bench-vnet-overlay
 	$(MKDIR_P) $(TMP_DIR)/bench-vnet-overlay/hurd $(TMP_DIR)/bench-vnet-overlay/etc/network
 	cp $(VIRTIO_NET_DIR)/virtio-net $(TMP_DIR)/bench-vnet-overlay/hurd/virtio-net
 	chmod 755 $(TMP_DIR)/bench-vnet-overlay/hurd/virtio-net
+	# Stage the freshly built pfinet (provenance trap: see virtio-net-image).
+	cp $(BUILD)/hurd-servers/pfinet/pfinet $(TMP_DIR)/bench-vnet-overlay/hurd/pfinet
+	chmod 755 $(TMP_DIR)/bench-vnet-overlay/hurd/pfinet
 	printf '%s\n' \
 	  '# This file describes the network interfaces available on your system' \
 	  '# and how to activate them. For more information, see interfaces(5).' \
