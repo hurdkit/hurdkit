@@ -5,7 +5,7 @@
 
 # Clone URLs for the 3p checkouts (keyed by repo name, "repo:url").
 3P_REPOS := \
-	mig:https://git.savannah.gnu.org/git/hurd/mig.git \
+	mig:https://github.com/hurdkit/mig.git \
 	gnumach:https://github.com/hurdkit/gnumach.git \
 	glibc:https://sourceware.org/git/glibc.git \
 	hurd:https://github.com/hurdkit/hurd.git \
@@ -19,7 +19,7 @@
 # ("repo:@branch"): each pin checkout tracks that branch, so an upstream push
 # moves the build forward with it
 3P_PINS := \
-	mig:cb48044b30fcfe10529ecc1129dd68e93ed73835 \
+	mig:@hurdkit \
 	glibc:03628c2f85acaab6ef71c37c954fd0707685e0f0 \
 	gnumach:@hurdkit \
 	hurd:@hurdkit \
