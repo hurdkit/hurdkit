@@ -556,9 +556,9 @@ jq -n \
 
 echo "run-smp-tests: results written to ${RESULTS_FILE} and ${RESULTS_DIR}/summary.json"
 
-# Ask the guest to power itself off so vt_wait_poweroff can release the
-# forwarded port.  If poweroff isn't available or the guest ignores it,
-# vt_cleanup will terminate QEMU anyway.
-guest_run "poweroff" 2>/dev/null || true
+# Flush the guest filesystems, then ask it to power itself off so
+# vt_wait_poweroff can release the forwarded port.  If poweroff isn't
+# available or the guest ignores it, vt_cleanup will terminate QEMU anyway.
+guest_run "command -v syncfs >/dev/null && syncfs -s || sync; poweroff" 2>/dev/null || true
 
 vt_wait_poweroff || true

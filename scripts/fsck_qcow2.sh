@@ -219,7 +219,7 @@ if (( FSCK_RC & ~3 )); then
 fi
 
 # The writes have to reach the image before the daemons are stopped.
-sync
+sync "$DISK_FILE"
 
 # Verify the repaired filesystem.
 e2fsck -fn "$PART_FILE"

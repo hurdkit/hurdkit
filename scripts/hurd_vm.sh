@@ -253,7 +253,7 @@ prepare_aux_disk() {
         mkfs.ext2 -q -F -O ^has_journal -L aux "$AUX_DISK"
         # Push the writes through nbdfuse and qemu-nbd into the qcow2 before
         # the daemons are stopped.
-        sync
+        sync "$AUX_DISK"
 
         cleanup_aux
         trap - EXIT

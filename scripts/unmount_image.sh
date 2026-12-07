@@ -59,7 +59,7 @@ elif [[ -n "${RUN_DIR:-}" && -f "$RUN_DIR/disk.raw" ]]; then
     RAW_DISK="$RUN_DIR/disk.raw"
 fi
 if [[ -n "$RAW_DISK" ]]; then
-    sync -d "$RAW_DISK" 2>/dev/null || sync --data "$RAW_DISK" 2>/dev/null || sync
+    sync -d "$RAW_DISK" 2>/dev/null || sync --data "$RAW_DISK" 2>/dev/null || sync "$RAW_DISK"
 fi
 
 # Stop a helper daemon without losing its last writes: SIGTERM first, then
