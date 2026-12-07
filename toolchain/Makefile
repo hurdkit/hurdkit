@@ -930,14 +930,14 @@ verify-vm: 9pfs
 	file $(REPO_ROOT)/3p/9pfs/9pfs
 	$(PREFIX)/bin/x86_64-gnu-readelf -h $(REPO_ROOT)/3p/9pfs/9pfs | sed -n '1,12p'
 	@echo "=== V3: install into VM ==="
-	scp -P $(SSH_PORT) -i $(REPO_ROOT)/img/keys/root_ed25519 -o StrictHostKeyChecking=accept-new \
+	scp -P $(SSH_PORT) -i $(REPO_ROOT)/img/keys/root_p384 -o StrictHostKeyChecking=accept-new \
 	    $(REPO_ROOT)/3p/9pfs/9pfs root@127.0.0.1:/tmp/9pfs
-	ssh -p $(SSH_PORT) -i $(REPO_ROOT)/img/keys/root_ed25519 -o StrictHostKeyChecking=accept-new \
+	ssh -p $(SSH_PORT) -i $(REPO_ROOT)/img/keys/root_p384 -o StrictHostKeyChecking=accept-new \
 	    root@127.0.0.1 'file /tmp/9pfs && chmod 755 /tmp/9pfs'
 	@echo "=== V4: smoke test ==="
-	ssh -p $(SSH_PORT) -i $(REPO_ROOT)/img/keys/root_ed25519 -o StrictHostKeyChecking=accept-new \
+	ssh -p $(SSH_PORT) -i $(REPO_ROOT)/img/keys/root_p384 -o StrictHostKeyChecking=accept-new \
 	    root@127.0.0.1 '/tmp/9pfs --version'
-	ssh -p $(SSH_PORT) -i $(REPO_ROOT)/img/keys/root_ed25519 -o StrictHostKeyChecking=accept-new \
+	ssh -p $(SSH_PORT) -i $(REPO_ROOT)/img/keys/root_p384 -o StrictHostKeyChecking=accept-new \
 	    root@127.0.0.1 '/tmp/9pfs --help; echo EXIT=$$?'
 
 clean:

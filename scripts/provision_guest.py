@@ -524,7 +524,7 @@ def ensure_keypair(key_dir, account):
     """
     os.makedirs(key_dir, mode=0o700, exist_ok=True)
     os.chmod(key_dir, 0o700)
-    private_key = os.path.join(key_dir, f"{account}_ed25519")
+    private_key = os.path.join(key_dir, f"{account}_p384")
     public_key = f"{private_key}.pub"
 
     if not os.path.exists(private_key):
@@ -534,7 +534,9 @@ def ensure_keypair(key_dir, account):
                 "ssh-keygen",
                 "-q",
                 "-t",
-                "ed25519",
+                "ecdsa",
+                "-b",
+                "384",
                 "-N",
                 "",
                 "-C",

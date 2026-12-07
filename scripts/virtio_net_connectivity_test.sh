@@ -10,7 +10,7 @@ BASE_IMG="${BASE_IMG:-${REPO_ROOT}/img/hurd.vnet.qcow2}"
 SSH_PORT="${SSH_PORT:-2222}"
 SSH_HOST="${SSH_HOST:-127.0.0.1}"
 SSH_KEY_DIR="${SSH_KEY_DIR:-${REPO_ROOT}/img/keys}"
-SSH_KEY="${SSH_KEY_DIR}/root_ed25519"
+SSH_KEY="${SSH_KEY_DIR}/root_p384"
 
 for f in "$BASE_IMG" "$SSH_KEY"; do
     if [[ ! -f "$f" ]]; then

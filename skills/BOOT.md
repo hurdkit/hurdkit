@@ -392,13 +392,13 @@ The provisioning gives `root` and `peon` an SSH key, so that the guest can be
 logged into without a password:
 
 ```
-img/keys/root_ed25519      private key of the root account
-img/keys/root_ed25519.pub  public key of the root account
-img/keys/peon_ed25519      private key of the peon account
-img/keys/peon_ed25519.pub  public key of the peon account
+img/keys/root_p384      private key of the root account
+img/keys/root_p384.pub  public key of the root account
+img/keys/peon_p384      private key of the peon account
+img/keys/peon_p384.pub  public key of the peon account
 ```
 
-The pairs are generated on the host with `ssh-keygen -t ed25519` and are never
+The pairs are generated on the host with `ssh-keygen -t ecdsa -b 384` and are never
 replaced: the public key of a pair is installed in the guest, and a new pair
 would lock the guest out of the key login until it is installed again. The
 private keys stay in `img/`, which is not in git, so they never end up in the
@@ -414,8 +414,8 @@ of a loaded agent first, and sshd drops the connection after six rejected
 attempts - see pitfall 43):
 
 ```
-ssh -o IdentitiesOnly=yes -i img/keys/root_ed25519 -p 2222 root@127.0.0.1
-ssh -o IdentitiesOnly=yes -i img/keys/peon_ed25519 -p 2222 peon@127.0.0.1
+ssh -o IdentitiesOnly=yes -i img/keys/root_p384 -p 2222 root@127.0.0.1
+ssh -o IdentitiesOnly=yes -i img/keys/peon_p384 -p 2222 peon@127.0.0.1
 ```
 
 `make ssh` and `make ssh-peon` do the same (they pass `IdentitiesOnly=yes`
@@ -956,9 +956,9 @@ python3 -c 'import pexpect; c = pexpect.spawn("ssh", ["-o", "StrictHostKeyChecki
 Check the login with the keys (the guest has to be running):
 
 ```
-ssh -o IdentitiesOnly=yes -i img/keys/root_ed25519 -o StrictHostKeyChecking=no \
+ssh -o IdentitiesOnly=yes -i img/keys/root_p384 -o StrictHostKeyChecking=no \
     -o UserKnownHostsFile=/dev/null -p 2222 root@127.0.0.1 id
-ssh -o IdentitiesOnly=yes -i img/keys/peon_ed25519 -o StrictHostKeyChecking=no \
+ssh -o IdentitiesOnly=yes -i img/keys/peon_p384 -o StrictHostKeyChecking=no \
     -o UserKnownHostsFile=/dev/null -p 2222 peon@127.0.0.1 id
 ```
 

@@ -73,7 +73,7 @@ VBALLOON_ADDR="${VBALLOON_ADDR-0x5}"
 E1000_ADDR="${E1000_ADDR-}"
 RAM_MB="${RAM_MB:-2048}"
 SSH_KEY_DIR="${SSH_KEY_DIR:-${REPO_ROOT}/img/keys}"
-SSH_KEY="${SSH_KEY_DIR}/root_ed25519"
+SSH_KEY="${SSH_KEY_DIR}/root_p384"
 
 for f in "$BASE_IMG" "$SSH_KEY" "$VIRTIO_BALLOON_BIN"; do
     if [[ ! -f "$f" ]]; then

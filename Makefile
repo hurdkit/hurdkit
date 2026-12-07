@@ -375,14 +375,14 @@ STAGE_ENV = ROOT_PASSWORD=$(ROOT_PASSWORD) \
 		GUEST_PACKAGES="$(GUEST_PACKAGES)" \
 		SSH_KEY_DIR="$(abspath $(SSH_KEY_DIR))"
 
-$(SSH_KEY_DIR)/%_ed25519:
+$(SSH_KEY_DIR)/%_p384:
 	@mkdir -p $(SSH_KEY_DIR)
-	ssh-keygen -t ed25519 -N '' -f $@ -C '$*@hurd' >/dev/null
+	ssh-keygen -t ecdsa -b 384 -N '' -f $@ -C '$*@hurd' >/dev/null
 
-$(SSH_KEY_DIR)/%_ed25519.pub: $(SSH_KEY_DIR)/%_ed25519
+$(SSH_KEY_DIR)/%_p384.pub: $(SSH_KEY_DIR)/%_p384
 	@test -f $@ || ssh-keygen -y -f $< > $@
 
-$(IMG_DIR)/hurd.accounts.qcow2: $(BASE_IMG) scripts/provision_stage.sh scripts/provision_guest.py $(SSH_KEY_DIR)/root_ed25519 $(SSH_KEY_DIR)/root_ed25519.pub $(SSH_KEY_DIR)/peon_ed25519 $(SSH_KEY_DIR)/peon_ed25519.pub
+$(IMG_DIR)/hurd.accounts.qcow2: $(BASE_IMG) scripts/provision_stage.sh scripts/provision_guest.py $(SSH_KEY_DIR)/root_p384 $(SSH_KEY_DIR)/root_p384.pub $(SSH_KEY_DIR)/peon_p384 $(SSH_KEY_DIR)/peon_p384.pub
 	@$(LOCK) $(LOCK_FILE) env $(STAGE_ENV) \
 		bash scripts/provision_stage.sh accounts $(abspath $<) $(abspath $@) $(SSH_PORT)
 
@@ -450,16 +450,16 @@ run-nokvm: $(BASE_IMG)
 # exists, otherwise the password is asked for)
 ssh:
 	@KEY=""; \
-	if [ -f "$(SSH_KEY_DIR)/root_ed25519" ]; then \
-		KEY="-i $(SSH_KEY_DIR)/root_ed25519 -o IdentitiesOnly=yes"; \
+	if [ -f "$(SSH_KEY_DIR)/root_p384" ]; then \
+		KEY="-i $(SSH_KEY_DIR)/root_p384 -o IdentitiesOnly=yes"; \
 	fi; \
 	ssh $$KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p $(SSH_PORT) root@$(SSH_HOST)
 
 # SSH into the running VM as the peon account
 ssh-peon:
 	@KEY=""; \
-	if [ -f "$(SSH_KEY_DIR)/peon_ed25519" ]; then \
-		KEY="-i $(SSH_KEY_DIR)/peon_ed25519 -o IdentitiesOnly=yes"; \
+	if [ -f "$(SSH_KEY_DIR)/peon_p384" ]; then \
+		KEY="-i $(SSH_KEY_DIR)/peon_p384 -o IdentitiesOnly=yes"; \
 	fi; \
 	ssh $$KEY -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p $(SSH_PORT) peon@$(SSH_HOST)
 

@@ -48,7 +48,7 @@ except ImportError:
 
 SSH_HOST = os.environ.get("SSH_HOST", "127.0.0.1")
 SSH_PORT = int(os.environ.get("SSH_PORT", "2222"))
-SSH_KEY = os.environ.get("SSH_KEY", "img/keys/root_ed25519")
+SSH_KEY = os.environ.get("SSH_KEY", "img/keys/root_p384")
 QEMU_LOG = os.environ.get("QEMU_LOG", "")
 WANT_GDB = os.environ.get("GDB", "0") == "1"
 

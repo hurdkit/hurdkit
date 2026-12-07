@@ -105,7 +105,7 @@ AUX_SLOT="${AUX_SLOT:-0x9}"
 CPU_NUM=1
 
 SSH_KEY_DIR="${SSH_KEY_DIR:-${REPO_ROOT}/img/keys}"
-SSH_KEY="${SSH_KEY_DIR}/root_ed25519"
+SSH_KEY="${SSH_KEY_DIR}/root_p384"
 
 TMP_DIR="${REPO_ROOT}/img/tmp"
 mkdir -p "$TMP_DIR"

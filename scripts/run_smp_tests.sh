@@ -56,7 +56,7 @@ GDB="${GDB:-0}"
 REUSE="${REUSE:-0}"
 SMP_CPU_COUNT="${SMP_CPU_COUNT:-2}"
 SSH_KEY_DIR="${SSH_KEY_DIR:-${REPO_ROOT}/img/keys}"
-SSH_KEY="${SSH_KEY_DIR}/root_ed25519"
+SSH_KEY="${SSH_KEY_DIR}/root_p384"
 XCC="${XCC:-$HOME/opt/x86_64-gnu/bin/x86_64-gnu-gcc}"
 # Per-phase timeout (seconds): a guest phase that hangs (e.g. a cross-CPU
 # TLB shootdown deadlock) is killed and reported as failed instead of

@@ -57,7 +57,7 @@ BENCH_RUNS="${BENCH_RUNS:-3}"
 BENCH_JSON="${BENCH_JSON:-0}"
 REUSE="${REUSE:-0}"
 SSH_KEY_DIR="${SSH_KEY_DIR:-${REPO_ROOT}/img/keys}"
-SSH_KEY="${SSH_KEY_DIR}/root_ed25519"
+SSH_KEY="${SSH_KEY_DIR}/root_p384"
 
 for f in "$BENCH_E1000_IMG" "$SSH_KEY"; do
     if [[ ! -f "$f" ]]; then

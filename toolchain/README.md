@@ -43,13 +43,13 @@ End-to-end mount test (V5), with the Hurd VM running and SSH on 2222:
 
 ```sh
 python3 toolchain/9p-server.py ~/work/9p-root 127.0.0.1:1564 &
-scp -P 2222 -i img/keys/root_ed25519 3p/9pfs/9pfs root@127.0.0.1:/tmp/9pfs
-ssh -i img/keys/root_ed25519 -p 2222 root@127.0.0.1 \
+scp -P 2222 -i img/keys/root_p384 3p/9pfs/9pfs root@127.0.0.1:/tmp/9pfs
+ssh -i img/keys/root_p384 -p 2222 root@127.0.0.1 \
     'settrans -c /host /tmp/9pfs 10.0.2.2:1564'
-ssh -i img/keys/root_ed25519 -p 2222 root@127.0.0.1 'ls /host; cat /host/canary.txt'
+ssh -i img/keys/root_p384 -p 2222 root@127.0.0.1 'ls /host; cat /host/canary.txt'
 ```
 
-`ssh -p 2222` needs `-i img/keys/root_ed25519` (the provisioned key). The
+`ssh -p 2222` needs `-i img/keys/root_p384` (the provisioned key). The
 server uses unprivileged port 1564 (564 requires root). Verified outputs:
 `stuff/crosscompile_verification.md`.
 
