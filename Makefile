@@ -713,6 +713,7 @@ hurd-vm-image: $(HURD_VM_IMG)
 
 $(HURD_VM_IMG): $(TEST_IMG) scripts/provision_stage.sh scripts/provision_guest.py \
         $(BUILD)/gnumach-kernel/gnumach $(BUILD)/hurd-servers/.stamp \
+        $(BUILD)/hurd-servers/libpipe/libpipe.so.0.3 \
         $(VIRTIO_DIR)/virtio-balloon $(VIRTIO_DIR)/virtio-blk.static \
         $(VIRTIO_NET_DIR)/virtio-net $(VIRTIO_DIR)/virtio-9p \
         $(BUILD)/hurd/storeio/storeio.static \
@@ -754,6 +755,17 @@ $(HURD_VM_IMG): $(TEST_IMG) scripts/provision_stage.sh scripts/provision_guest.p
 	# it as /hurd/ext2fs).
 	cp $(BUILD)/hurd-servers/ext2fs/ext2fs.static $(HURD_OVERLAY_DIR)/hurd/ext2fs.static
 	chmod 755 $(HURD_OVERLAY_DIR)/hurd/ext2fs.static
+	# libpipe.so.0.3: pflocal (and fifo) shipped dynamic above bind the
+	# system libpipe.  The hurdkit libpipe changed struct pq/packet
+	# layout (cached readable totals, packet back-pointer), so the new
+	# pflocal MUST NOT run against Debian's libpipe: the header inlines
+	# (pipe_readable, pq_tail, packet_fit) would read/write wrong
+	# offsets.  Ship the matching hurdkit libpipe.  Only the /usr/lib
+	# copy: in the guest /lib -> usr/lib (symlink), and an overlay entry
+	# for lib/ itself fails tar extraction over the symlink.
+	$(MKDIR_P) $(HURD_OVERLAY_DIR)/usr/lib/x86_64-gnu
+	cp $(BUILD)/hurd-servers/libpipe/libpipe.so.0.3 $(HURD_OVERLAY_DIR)/usr/lib/x86_64-gnu/libpipe.so.0.3 || exit 1; \
+	chmod 755 $(HURD_OVERLAY_DIR)/usr/lib/x86_64-gnu/libpipe.so.0.3
 	# Virtio drivers and 9pfs translator.
 	cp $(VIRTIO_DIR)/virtio-balloon $(HURD_OVERLAY_DIR)/hurd/virtio-balloon
 	cp $(VIRTIO_DIR)/virtio-blk.static $(HURD_OVERLAY_DIR)/hurd/virtio-blk.static
