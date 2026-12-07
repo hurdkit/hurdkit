@@ -329,7 +329,7 @@ image lock as the other image steps):
 
 ```
 make stage STAGE=kernel VARIANT=img/hurd.kernel.qcow2 \
-    CUSTOM_KERNEL=$HOME/work/x86_64-gnu-build/gnumach/gnumach
+    CUSTOM_KERNEL=build/gnumach-kernel/gnumach
 ```
 
 `STAGE_INPUT` (default: `img/hurd.base.qcow2`) names the image the stage is

@@ -29,8 +29,10 @@ system, the cross-binutils inspection workflow, and the kernel-image flow.
 - `$HOME/opt/x86_64-gnu/` — the install prefix: `bin/` (`x86_64-gnu-gcc`,
   `x86_64-gnu-nm`, `x86_64-gnu-objdump`, `x86_64-gnu-readelf`, `mig`, ...),
   `lib/`, `include/`, and the `x86_64-gnu/` tooldir symlinks.
-- `$HOME/work/x86_64-gnu-build/` — out-of-tree build dirs (one per build:
-  `glibc`, `mig`, `gnumach-kernel`, ...). Disposable by design.
+- `build/` (repo root) — out-of-tree build dirs (one per build: `glibc`,
+  `mig`, `gnumach-kernel`, ...), per checkout so concurrent checkouts never
+  share a tree. Disposable by design: `rm -rf build`.
+  Tarballs/extracted binutils+gcc sources live in `build/src/`.
 - `3p/` — the pinned source checkouts. Read-only for builds: builds copy a
   checkout into the build dir first (autoreconf writes into the tree).
 - `scripts/provision_stage.sh` + `scripts/provision_guest.py` — the kernel
@@ -79,15 +81,15 @@ make gnumach-kernel        # top-level alias, or: make -C toolchain gnumach-kern
 ```
 
 The target copies the pinned `3p/gnumach` into
-`$HOME/work/x86_64-gnu-build/gnumach-kernel-src`, runs `autoreconf -i`
-there, configures out-of-tree in `$HOME/work/x86_64-gnu-build/gnumach-kernel`
+`build/gnumach-kernel-src`, runs `autoreconf -i`
+there, configures out-of-tree in `build/gnumach-kernel`
 and builds. The two critical overrides go to **configure**, not to make:
 
 ```sh
 PATH=$HOME/opt/x86_64-gnu/bin:$PATH \
 CC=$HOME/opt/x86_64-gnu/bin/x86_64-gnu-gcc \
 MIG=$HOME/opt/x86_64-gnu/bin/mig \
-/home/chz/work/x86_64-gnu-build/gnumach-kernel-src/configure \
+build/gnumach-kernel-src/configure \
     --prefix=$HOME/opt/x86_64-gnu --host=x86_64-gnu --build=x86_64-pc-linux-gnu
 PATH=$HOME/opt/x86_64-gnu/bin:$PATH make -j$(nproc)
 ```
@@ -108,7 +110,7 @@ The target's gates (all must pass):
 - `x86_64-gnu-nm .../gnumach | grep -q irq_disable_count_held` — the
   shared-IRQ fix symbol is in the kernel.
 
-Output: `$HOME/work/x86_64-gnu-build/gnumach-kernel/gnumach`.
+Output: `build/gnumach-kernel/gnumach`.
 
 ### Step 3 — Inspect with the cross binutils
 
@@ -118,7 +120,7 @@ ABIs. Always use the prefix tools; `file` is fine for a first look.
 
 ```sh
 XBIN=$HOME/opt/x86_64-gnu/bin
-KERNEL=$HOME/work/x86_64-gnu-build/gnumach-kernel/gnumach
+KERNEL=build/gnumach-kernel/gnumach
 
 file $KERNEL                       # ELF 64-bit, statically linked, x86-64
 $XBIN/x86_64-gnu-nm $KERNEL        # symbol table (use -u for undefined only)
@@ -151,10 +153,10 @@ accounts/keys) and is rebuilt automatically when the kernel binary
 changes (the binary is a make prerequisite of the image):
 
 ```sh
-make kernel CUSTOM_KERNEL=$HOME/work/x86_64-gnu-build/gnumach-kernel/gnumach
+make kernel CUSTOM_KERNEL=build/gnumach-kernel/gnumach
 # explicit equivalent:
 make stage STAGE=kernel VARIANT=img/hurd.kernel.qcow2 \
-    CUSTOM_KERNEL=$HOME/work/x86_64-gnu-build/gnumach-kernel/gnumach
+    CUSTOM_KERNEL=build/gnumach-kernel/gnumach
 ```
 
 What the kernel stage does: it boots the packages image in a throwaway
@@ -201,7 +203,7 @@ inside the guest is that the serial log shows the boot kernel and that
 
 - The toolchain `Makefile` targets are the authority; if a build needs a
   new knob, add it to a target instead of hand-driving configure/make.
-- Build dirs under `$HOME/work/x86_64-gnu-build/` are disposable; a
+- Build dirs under `build/` are disposable; a
   suspicious state is fixed by `rm -rf` + re-run, never by patching
   objects in place.
 - Builds never run inside `3p/` (autoreconf and configure write into the
@@ -228,7 +230,7 @@ inside the guest is that the serial log shows the boot kernel and that
 ```sh
 cd ~/src/hurdkit-2
 make gnumach-kernel                    # pins 3p, builds the kernel binary, gates it
-make kernel CUSTOM_KERNEL=$HOME/work/x86_64-gnu-build/gnumach-kernel/gnumach
+make kernel CUSTOM_KERNEL=build/gnumach-kernel/gnumach
 make virtio-balloon-test VIRTIO_DIR=$HOME/src/virtio-1 \
     TEST_IMG=$(pwd)/img/hurd.kernel.qcow2
 ```

@@ -1,4 +1,5 @@
 toolchain/*.log
+build/
 img/
 3p
 __pycache__/

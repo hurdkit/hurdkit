@@ -9,8 +9,13 @@
 
 REPO_ROOT := $(abspath ..)
 PREFIX    := $(HOME)/opt/x86_64-gnu
-BUILD     := $(HOME)/work/x86_64-gnu-build
-SRC       := $(HOME)/work/x86_64-gnu-src
+# Per-checkout build/output dirs under the repo root (see the top-level
+# Makefile): a shared ~/work dir lets concurrent checkouts rm -rf each
+# other's trees mid-build. PREFIX stays shared on purpose: it holds the
+# installed cross toolchain, gated per stage, so rebuilding it per checkout
+# would redo the gcc/glibc stages for every checkout.
+BUILD     ?= $(REPO_ROOT)/build
+SRC       ?= $(REPO_ROOT)/build/src
 NPROC     := $(shell nproc)
 BACKEND   ?= hostlocal
 # Build the kernel from a separate worktree when GNUMACH_DIR is overridden.

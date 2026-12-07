@@ -60,5 +60,6 @@ so artifacts land at host paths, not root-owned):
 make -C toolchain toolchain BACKEND=docker
 ```
 
-All artifacts land at host paths (`$HOME/opt/x86_64-gnu`, `$HOME/work/…`);
-nothing is copied into or out of containers. See the plan §4 for the layout.
+All artifacts land at host paths (`$HOME/opt/x86_64-gnu` for the installed
+pipeline and the installed toolchain, and `build/` in the checkout for
+out-of-tree build trees); nothing is copied into or out of containers. See the plan §4 for the layout.

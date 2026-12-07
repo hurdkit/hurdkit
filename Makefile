@@ -15,8 +15,11 @@ IMG_URL       := https://cdimage.debian.org/cdimage/ports/latest/hurd-amd64/debi
 MD5_SUM       := 91dc71608fcfc9f237028f1fe87c39c2
 IMG_TAR       := $(IMG_DIR)/debian-hurd-amd64-$(VERSION).img.tar.xz
 RAW_IMG       := $(IMG_DIR)/debian-hurd-amd64-$(VERSION).img
-# Out-of-tree cross build directory (matches toolchain/Makefile).
-BUILD         := $(HOME)/work/x86_64-gnu-build
+# Out-of-tree cross build directory (matches toolchain/Makefile). Per-checkout
+# under the repo root, not a shared ~/work dir: several checkouts may build at
+# once, and the toolchain targets rm -rf their build subdirs, which deleted a
+# concurrent build's tree mid-compile ("can't create *.o: No such file").
+BUILD         ?= $(abspath $(REPO_ROOT))/build
 # Stamp for the extraction step: the tarball preserves the member mtime,
 # which is older than the tarball itself, so the raw image would otherwise
 # be extracted again on every make invocation.
@@ -337,10 +340,10 @@ provision: accounts packages
 # image in a throwaway overlay and promotes that overlay (with its writes) to
 # VARIANT, a thin CoW image backed by the input, so a failed stage never
 # touches the input. The kernel stage needs CUSTOM_KERNEL (for example the
-# gnumach built under ~/work/x86_64-gnu-build/gnumach) or CUSTOM_OVERLAY.
+# gnumach built under build/gnumach-kernel) or CUSTOM_OVERLAY.
 #
 #   make stage STAGE=kernel VARIANT=img/hurd.kernel.qcow2 \
-#       CUSTOM_KERNEL=~/work/x86_64-gnu-build/gnumach/gnumach
+#       CUSTOM_KERNEL=build/gnumach-kernel/gnumach
 #
 # The input image is not a make prerequisite: chaining means the input of a
 # stage is the output of the previous one (see the chain rules below), and a
@@ -926,6 +929,7 @@ no-rebuild-touch:
 # Rebuild the default image pipeline from scratch
 rebuild: clean-images all
 
-# Remove all downloaded/generated files
+# Remove all downloaded/generated files, including the per-checkout
+# out-of-tree build tree.
 distclean:
-	$(RM) -r $(IMG_DIR)
+	$(RM) -r $(IMG_DIR) $(BUILD)

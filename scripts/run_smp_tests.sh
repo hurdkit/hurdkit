@@ -71,7 +71,7 @@ if [[ ! -f "$SMP_IMG" ]]; then
     else
         echo "  build one: make smp-kernel GNUMACH_NCPUS=$SMP_CPU_COUNT &&" >&2
     fi
-    echo "        CUSTOM_KERNEL=\$(PREFIX)/bin/x86_64-gnu-build/gnumach-kernel/gnumach" >&2
+    echo "        CUSTOM_KERNEL=\$REPO_ROOT/build/gnumach-kernel/gnumach" >&2
     echo "        STAGE_INPUT=img/hurd.packages.qcow2" >&2
     exit 1
 fi
