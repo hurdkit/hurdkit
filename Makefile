@@ -106,6 +106,13 @@ GNUMACH_TICKLESS ?= no
 GNUMACH_DEVICE_DRIVERS ?= none
 # Optimization flags for cross-compiled Hurd userspace and virtio drivers.
 CFLAGS ?= -O2 -g -Wall
+# Per-checkout header overlay for consumer builds (see toolchain/Makefile).
+# Empty/unset means the shared prefix include dir; set to
+# $(BUILD)/overlay-include (after `make -C toolchain overlay-headers`)
+# to build virtio/9pfs consumers against this checkout's headers.
+# Forwarded to every toolchain sub-make below.
+OVERLAY_INCLUDE ?=
+TOOLCHAIN_OVERLAY_ARG := $(if $(OVERLAY_INCLUDE),OVERLAY_INCLUDE=$(OVERLAY_INCLUDE))
 # The vm image and its overlay directory.
 HURD_VM_IMG           := $(IMG_DIR)/hurd.vm.qcow2
 HURD_OVERLAY_DIR      := $(TMP_DIR)/vm-overlay
@@ -503,25 +510,25 @@ fetch-3p:
 toolchain: fetch-3p    ; $(MAKE) -C toolchain toolchain
 toolchain-clean:       ; $(MAKE) -C toolchain clean
 toolchain-docker: fetch-3p ; $(MAKE) -C toolchain toolchain BACKEND=docker
-hurd-build: fetch-3p   ; $(MAKE) -C toolchain hurd
-gnumach-kernel: fetch-3p ; $(MAKE) -C toolchain gnumach-kernel \
+hurd-build: fetch-3p   ; $(MAKE) -C toolchain hurd $(TOOLCHAIN_OVERLAY_ARG)
+gnumach-kernel: fetch-3p ; $(MAKE) -C toolchain gnumach-kernel $(TOOLCHAIN_OVERLAY_ARG) \
 	GNUMACH_DIR=$(abspath $(GNUMACH_DIR)) \
 	GNUMACH_NCPUS=$(GNUMACH_NCPUS) \
 	GNUMACH_TICKLESS=$(GNUMACH_TICKLESS) \
 	GNUMACH_DEVICE_DRIVERS=$(GNUMACH_DEVICE_DRIVERS)
 gnumach-clean: ; $(RM) -r $(BUILD)/gnumach-kernel $(BUILD)/gnumach-kernel-src
-smp-kernel: fetch-3p ; $(MAKE) -C toolchain gnumach-kernel \
+smp-kernel: fetch-3p ; $(MAKE) -C toolchain gnumach-kernel $(TOOLCHAIN_OVERLAY_ARG) \
 	GNUMACH_DIR=$(abspath $(GNUMACH_DIR)) GNUMACH_NCPUS=2
-up-kernel: fetch-3p ; $(MAKE) -C toolchain gnumach-kernel \
+up-kernel: fetch-3p ; $(MAKE) -C toolchain gnumach-kernel $(TOOLCHAIN_OVERLAY_ARG) \
 	GNUMACH_DIR=$(abspath $(GNUMACH_DIR)) GNUMACH_NCPUS=1
-9pfs: fetch-3p         ; $(MAKE) -C toolchain 9pfs
-virtio-9p: fetch-3p    ; $(MAKE) -C toolchain virtio-9p VIRTIO_DIR=$(VIRTIO_DIR) CFLAGS="$(CFLAGS)"
-virtio-balloon: fetch-3p    ; $(MAKE) -C toolchain virtio-balloon VIRTIO_DIR=$(VIRTIO_DIR) CFLAGS="$(CFLAGS)"
-virtio-blk: fetch-3p    ; $(MAKE) -C toolchain virtio-blk VIRTIO_DIR=$(VIRTIO_DIR) CFLAGS="$(CFLAGS)"
-virtio-net: fetch-3p    ; $(MAKE) -C toolchain virtio-net VIRTIO_DIR=$(VIRTIO_NET_DIR) CFLAGS="$(CFLAGS)"
-virtio-clean: fetch-3p ; $(MAKE) -C toolchain virtio-clean VIRTIO_DIR=$(VIRTIO_DIR)
-storeio: fetch-3p       ; $(MAKE) -C toolchain storeio
-hurd-servers: fetch-3p   ; $(MAKE) -C toolchain hurd-servers
+9pfs: fetch-3p         ; $(MAKE) -C toolchain 9pfs $(TOOLCHAIN_OVERLAY_ARG)
+virtio-9p: fetch-3p    ; $(MAKE) -C toolchain virtio-9p VIRTIO_DIR=$(VIRTIO_DIR) CFLAGS="$(CFLAGS)" $(TOOLCHAIN_OVERLAY_ARG)
+virtio-balloon: fetch-3p    ; $(MAKE) -C toolchain virtio-balloon VIRTIO_DIR=$(VIRTIO_DIR) CFLAGS="$(CFLAGS)" $(TOOLCHAIN_OVERLAY_ARG)
+virtio-blk: fetch-3p    ; $(MAKE) -C toolchain virtio-blk VIRTIO_DIR=$(VIRTIO_DIR) CFLAGS="$(CFLAGS)" $(TOOLCHAIN_OVERLAY_ARG)
+virtio-net: fetch-3p    ; $(MAKE) -C toolchain virtio-net VIRTIO_DIR=$(VIRTIO_NET_DIR) CFLAGS="$(CFLAGS)" $(TOOLCHAIN_OVERLAY_ARG)
+virtio-clean: fetch-3p ; $(MAKE) -C toolchain virtio-clean VIRTIO_DIR=$(VIRTIO_DIR) $(TOOLCHAIN_OVERLAY_ARG)
+storeio: fetch-3p       ; $(MAKE) -C toolchain storeio $(TOOLCHAIN_OVERLAY_ARG)
+hurd-servers: fetch-3p   ; $(MAKE) -C toolchain hurd-servers $(TOOLCHAIN_OVERLAY_ARG)
 
 # Boot the guest with a host directory shared through QEMU's virtio-9p
 # device and run the translator test matrix: the device selftest, the
@@ -690,28 +697,28 @@ $(IMG_DIR)/hurd.bench-vnet.qcow2: $(TEST_IMG) scripts/provision_stage.sh scripts
 # Build the cross-compiled artifacts on demand (only if missing) without
 # forcing a full rebuild of the phony toolchain targets on every make run.
 $(BUILD)/hurd/storeio/storeio.static:
-	$(MAKE) -C toolchain storeio CFLAGS="$(CFLAGS)"
+	$(MAKE) -C toolchain storeio CFLAGS="$(CFLAGS)" $(TOOLCHAIN_OVERLAY_ARG)
 
 $(VIRTIO_DIR)/virtio-9p:
-	$(MAKE) -C toolchain virtio-9p VIRTIO_DIR=$(VIRTIO_DIR) CFLAGS="$(CFLAGS)"
+	$(MAKE) -C toolchain virtio-9p VIRTIO_DIR=$(VIRTIO_DIR) CFLAGS="$(CFLAGS)" $(TOOLCHAIN_OVERLAY_ARG)
 
 3p/9pfs/9pfs:
-	$(MAKE) -C toolchain 9pfs CFLAGS="$(CFLAGS)"
+	$(MAKE) -C toolchain 9pfs CFLAGS="$(CFLAGS)" $(TOOLCHAIN_OVERLAY_ARG)
 
 # Track the gnumach source tree so edits trigger a rebuild (the build copies
 # the tree, so a plain directory mtime is not enough).
 GNUMACH_SOURCES := $(shell find $(GNUMACH_DIR) -type f -not -path '*/.git/*' 2>/dev/null)
 $(BUILD)/gnumach-kernel/gnumach: $(GNUMACH_SOURCES)
-	$(MAKE) -C toolchain gnumach-kernel GNUMACH_NCPUS=$(GNUMACH_NCPUS) GNUMACH_TICKLESS=$(GNUMACH_TICKLESS) GNUMACH_DEVICE_DRIVERS=$(GNUMACH_DEVICE_DRIVERS) CFLAGS="$(CFLAGS)"
+	$(MAKE) -C toolchain gnumach-kernel GNUMACH_NCPUS=$(GNUMACH_NCPUS) GNUMACH_TICKLESS=$(GNUMACH_TICKLESS) GNUMACH_DEVICE_DRIVERS=$(GNUMACH_DEVICE_DRIVERS) CFLAGS="$(CFLAGS)" $(TOOLCHAIN_OVERLAY_ARG)
 
 $(VIRTIO_NET_DIR)/virtio-net:
-	$(MAKE) -C toolchain virtio-net VIRTIO_DIR=$(VIRTIO_NET_DIR) CFLAGS="$(CFLAGS)"
+	$(MAKE) -C toolchain virtio-net VIRTIO_DIR=$(VIRTIO_NET_DIR) CFLAGS="$(CFLAGS)" $(TOOLCHAIN_OVERLAY_ARG)
 
 $(VIRTIO_DIR)/virtio-blk.static:
-	$(MAKE) -C toolchain virtio-blk-static VIRTIO_DIR=$(VIRTIO_DIR) CFLAGS="$(CFLAGS)"
+	$(MAKE) -C toolchain virtio-blk-static VIRTIO_DIR=$(VIRTIO_DIR) CFLAGS="$(CFLAGS)" $(TOOLCHAIN_OVERLAY_ARG)
 
 $(VIRTIO_DIR)/virtio-balloon:
-	$(MAKE) -C toolchain virtio-balloon VIRTIO_DIR=$(VIRTIO_DIR) CFLAGS="$(CFLAGS)"
+	$(MAKE) -C toolchain virtio-balloon VIRTIO_DIR=$(VIRTIO_DIR) CFLAGS="$(CFLAGS)" $(TOOLCHAIN_OVERLAY_ARG)
 
 # Build the vm image: hurd.vm.qcow2 layered on hurd.packages.qcow2, shipping
 # the tickless gnumach kernel, hurd servers/translators, all four virtio
@@ -721,7 +728,7 @@ $(VIRTIO_DIR)/virtio-balloon:
 # the recursive builds, and the per-target flags (e.g. pflocal's
 # fsServer-CFLAGS) would be lost.
 $(BUILD)/hurd-servers/.stamp: $(HURD_SOURCES) toolchain/Makefile
-	CFLAGS="$(CFLAGS)" $(MAKE) -C toolchain hurd-servers HURD_SERVERS_SUBDIRS="$(HURD_SERVERS_SUBDIRS)"
+	CFLAGS="$(CFLAGS)" $(MAKE) -C toolchain hurd-servers HURD_SERVERS_SUBDIRS="$(HURD_SERVERS_SUBDIRS)" $(TOOLCHAIN_OVERLAY_ARG)
 	touch $@
 
 hurd-vm-image: $(HURD_VM_IMG)
@@ -893,7 +900,7 @@ run-up-tests:
 		SMP_CPU_COUNT="$(UP_CPU_COUNT)" \
 		SMP_UP=1 \
 		bash scripts/run_smp_tests.sh
-verify-vm: fetch-3p    ; $(MAKE) -C toolchain verify-vm
+verify-vm: fetch-3p    ; $(MAKE) -C toolchain verify-vm $(TOOLCHAIN_OVERLAY_ARG)
 
 # Print resolved configuration values useful for debugging.
 print-config:

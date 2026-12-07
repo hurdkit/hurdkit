@@ -26,6 +26,10 @@ system, the cross-binutils inspection workflow, and the kernel-image flow.
   `virtio-balloon`.
 - `toolchain/pins.mk` — the 3p source URLs and pins, shared by the
   top-level Makefile (`fetch-3p`) and the toolchain.
+- `build/overlay-include/` — optional per-checkout header overlay seeded
+  from the shared prefix (`make -C toolchain overlay-headers`); see
+  “Header overlay” below. Never edit the shared prefix headers by hand to
+  test a checkout-local change.
 - `$HOME/opt/x86_64-gnu/` — the install prefix: `bin/` (`x86_64-gnu-gcc`,
   `x86_64-gnu-nm`, `x86_64-gnu-objdump`, `x86_64-gnu-readelf`, `mig`, ...),
   `lib/`, `include/`, and the `x86_64-gnu/` tooldir symlinks.
@@ -49,6 +53,44 @@ example an empty symbol table) that only fail later, at link time or in
 the guest. A build dir that was ever touched this way is not repairable in
 place: wipe it and reconfigure. Every toolchain target follows the safe
 pattern; reuse it (or a toolchain target) instead of hand-driving a build.
+
+## Header overlay
+
+The shared prefix (`$HOME/opt/x86_64-gnu/include`) is one mutable copy for
+every checkout. To build this checkout's consumers against checkout-local
+headers without touching that shared tree:
+
+```sh
+make -C toolchain overlay-headers
+# edit build/overlay-include/<...> here, not ~/opt/x86_64-gnu/include/<...>
+make -C toolchain hurd-servers OVERLAY_INCLUDE=$PWD/build/overlay-include
+make virtio-9p VIRTIO_DIR=$HOME/src/virtio-2 OVERLAY_INCLUDE=$PWD/build/overlay-include
+```
+
+Semantics that matter:
+
+- Leave `OVERLAY_INCLUDE` unset for the historical prefix-only build. The
+  top-level Makefile forwards a set value to toolchain sub-makes.
+- Covered consumers: `hurd-servers`, `9pfs`, and the virtio drivers
+  (`virtio-9p`, `virtio-balloon`, `virtio-blk`, `virtio-blk-static`,
+  `virtio-net`). For virtio, `HURD_INCLUDE` selects the MIG include dir;
+  `HURD_PREFIX` must remain the install prefix.
+- `hurd-servers` uses `-isystem` for the overlay. Do not “simplify” it to
+  `-I`: identical parted headers are diagnosed as user headers under `-I`
+  and fail `-Werror=strict-prototypes`, while the prefix copies are system
+  headers.
+- Re-running `overlay-headers` preserves locally edited files (and exits
+  1); `OVERLAY_FORCE=1 make -C toolchain overlay-headers` overwrites them.
+  The seed is a snapshot: re-seed after rebuilding/reinstalling prefix
+  stages, and remember `rm -rf build` also discards overlay-local edits.
+- Header edits under `build/overlay-include` are not prerequisites of
+  `$(BUILD)/hurd-servers/.stamp`; remove the stamp (or touch a Hurd source)
+  before expecting an image target to pick them up. Direct toolchain
+  targets rebuild their copied trees.
+- Prefix-producing targets (`glibc`, `mig`, `hurd`, `libtrivfs`,
+  `libirqhelp`, `libmachdev`, `hurd-libstore`, `storeio`) intentionally do
+  not consume the overlay. Their content-aware gates repair a clobbered
+  prefix instead. The Docker backend likewise has no overlay seeding.
 
 ## Procedure
 

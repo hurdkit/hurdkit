@@ -40,7 +40,7 @@ GCC_VER      := 15.3.0
 	mig hurd hurd-headers libpciaccess libtrivfs libmachdev libirqhelp libuuid \
 	hurd-libstore parted storeio hurd-servers \
 	virtio-9p virtio-balloon virtio-blk virtio-net 9pfs verify-vm \
-	clean tooldir 3p-pin glibc-rebuild \
+	clean tooldir 3p-pin glibc-rebuild overlay-headers \
 	virtio-clean
 
 # The verified 3p checkouts, pinned to exact SHAs (see
@@ -168,9 +168,13 @@ gcc1: binutils
 	ls $(PREFIX)/lib/gcc/x86_64-gnu/*/libgcc.a
 
 gnumach: gcc1
-	@if [ -f "$(PREFIX)/include/mach/message.h" ]; then \
+	@if cmp -s $(REPO_ROOT)/3p/gnumach/include/device/device.defs \
+	            $(PREFIX)/include/device/device.defs 2>/dev/null \
+	    && cmp -s $(REPO_ROOT)/3p/gnumach/include/mach/message.h \
+	            $(PREFIX)/include/mach/message.h 2>/dev/null; then \
 	    echo "(skipping: gnumach headers already installed)"; \
 	else \
+	    echo "gnumach: (re)installing headers (installed copies differ from 3p/gnumach)"; \
 	    rm -rf $(BUILD)/gnumach-src $(BUILD)/gnumach && \
 	    cp -a $(REPO_ROOT)/3p/gnumach $(BUILD)/gnumach-src && \
 	    cd $(BUILD)/gnumach-src && autoreconf -i && \
@@ -184,6 +188,9 @@ gnumach: gcc1
 	ls $(PREFIX)/include/mach/machine/vm_types.h >/dev/null
 	ls $(PREFIX)/include/mach/message.h >/dev/null
 	ls $(PREFIX)/include/mach/exc.defs >/dev/null
+	@cmp -s $(REPO_ROOT)/3p/gnumach/include/device/device.defs \
+	        $(PREFIX)/include/device/device.defs || { \
+	    echo "gate: installed device.defs differs from 3p/gnumach (concurrent checkout clobbered the shared prefix?)" >&2; exit 1; }
 
 # Build the gnumach kernel binary itself (the gnumach target above only
 # installs its headers), from the pinned 3p/gnumach checkout, for use as
@@ -232,14 +239,19 @@ endif
 # before the Hurd libraries themselves are built, so install the public
 # headers and .defs into the prefix first.
 hurd-headers: gcc1
-	@if [ -f "$(PREFIX)/include/hurd/io.defs" ]; then \
+	@if cmp -s $(REPO_ROOT)/3p/hurd/hurd/io.defs $(PREFIX)/include/hurd/io.defs 2>/dev/null \
+	    && cmp -s $(REPO_ROOT)/3p/hurd/libirqhelp/irqhelp.h $(PREFIX)/include/hurd/irqhelp.h 2>/dev/null; then \
 	    echo "(skipping: hurd headers already installed)"; \
 	else \
+	    echo "hurd-headers: (re)installing (installed copies differ from 3p/hurd)"; \
 	    mkdir -p $(PREFIX)/include/hurd && \
-	    cp -f $(REPO_ROOT)/3p/hurd/hurd/*.defs $(REPO_ROOT)/3p/hurd/hurd/*.h $(PREFIX)/include/hurd/; \
+	    cp -f $(REPO_ROOT)/3p/hurd/hurd/*.defs $(REPO_ROOT)/3p/hurd/hurd/*.h $(PREFIX)/include/hurd/ && \
+	    cp -f $(REPO_ROOT)/3p/hurd/libirqhelp/irqhelp.h $(PREFIX)/include/hurd/irqhelp.h; \
 	fi
 	@echo "=== gate: hurd headers ==="
 	ls $(PREFIX)/include/hurd/io.defs $(PREFIX)/include/hurd/hurd_types.h >/dev/null
+	@cmp -s $(REPO_ROOT)/3p/hurd/libirqhelp/irqhelp.h $(PREFIX)/include/hurd/irqhelp.h || { \
+	    echo "gate: installed hurd/irqhelp.h differs from 3p/hurd (concurrent checkout clobbered the shared prefix?)" >&2; exit 1; }
 
 glibc: gnumach mig hurd-headers
 	@if ls $(PREFIX)/lib/libc.so.* >/dev/null 2>&1; then \
@@ -383,9 +395,12 @@ libpciaccess:
 	@command -v ninja >/dev/null 2>&1 || { \
 	    echo "libpciaccess: ninja is required on the host"; exit 1; \
 	}
-	@if ls $(PREFIX)/lib/libpciaccess.so >/dev/null 2>&1; then \
+	@if ls $(PREFIX)/lib/libpciaccess.so >/dev/null 2>&1 \
+	    && cmp -s $(REPO_ROOT)/3p/libpciaccess/include/pciaccess.h \
+	              $(PREFIX)/include/pciaccess.h 2>/dev/null; then \
 	    echo "(skipping: libpciaccess already installed)"; \
 	else \
+	    echo "libpciaccess: (re)building (installed header differs from 3p/libpciaccess)"; \
 	    test -f $(PREFIX)/include/hurd/pci.h || \
 	        cp -f $(REPO_ROOT)/3p/hurd/hurd/pci.h $(PREFIX)/include/hurd/; \
 	    rm -rf $(BUILD)/libpciaccess && mkdir -p $(BUILD)/libpciaccess/build && \
@@ -399,7 +414,9 @@ libpciaccess:
 	    rm -rf $(BUILD)/libpciaccess; \
 	fi
 	# Also install a static libpciaccess.a so virtio-blk can link fully static.
-	@if ! ls $(PREFIX)/lib/libpciaccess.a >/dev/null 2>&1; then \
+	@if ! ls $(PREFIX)/lib/libpciaccess.a >/dev/null 2>&1 \
+	    || ! cmp -s $(REPO_ROOT)/3p/libpciaccess/include/pciaccess.h \
+	                $(PREFIX)/include/pciaccess.h 2>/dev/null; then \
 	    rm -rf $(BUILD)/libpciaccess-static && \
 	    mkdir -p $(BUILD)/libpciaccess-static/build && \
 	    sed -e "s|@PREFIX@|$(PREFIX)|g" $(REPO_ROOT)/toolchain/cross-gnu.ini.in \
@@ -416,6 +433,9 @@ libpciaccess:
 	@echo "=== gate: libpciaccess ==="
 	ls $(PREFIX)/lib/libpciaccess.so $(PREFIX)/include/pciaccess.h \
 	    $(PREFIX)/lib/pkgconfig/pciaccess.pc >/dev/null
+	@cmp -s $(REPO_ROOT)/3p/libpciaccess/include/pciaccess.h \
+	        $(PREFIX)/include/pciaccess.h || { \
+	    echo "gate: installed pciaccess.h differs from 3p/libpciaccess (concurrent checkout clobbered the shared prefix?)" >&2; exit 1; }
 	$(PREFIX)/bin/x86_64-gnu-readelf -d $(PREFIX)/lib/libpciaccess.so.0 \
 	    | grep -E "NEEDED.*(machuser|hurduser)"
 
@@ -736,7 +756,7 @@ hurd-servers: hurd mig parted
 	mkdir -p $(BUILD)/hurd-servers && cd $(BUILD)/hurd-servers && \
 	PATH=$(PREFIX)/bin:$$PATH \
 	CC=$(PREFIX)/bin/x86_64-gnu-gcc MIG=$(PREFIX)/bin/mig \
-	CPPFLAGS="-I$(PREFIX)/include" LDFLAGS="-L$(PREFIX)/lib" CPATH=$(PREFIX)/include \
+	CPPFLAGS="-isystem $(OVERLAY_INCLUDE) -I$(PREFIX)/include" LDFLAGS="-L$(PREFIX)/lib" CPATH=$(PREFIX)/include \
 	CFLAGS="$(CFLAGS)" \
 	$(BUILD)/hurd-servers-src/configure \
 	        --host=x86_64-gnu --build=x86_64-pc-linux-gnu --prefix=$(PREFIX) \
@@ -809,17 +829,48 @@ hurd-servers: hurd mig parted
 # libports MIG headers and libbpf) and the install prefix; both are
 # passed explicitly so the virtio Makefile's defaults never apply here.
 VIRTIO_DIR ?= $(HOME)/src/virtio
+# Per-checkout header overlay for consumers of the cross prefix (the
+# virtio drivers, 9pfs, and ad-hoc probes).  The shared PREFIX/include
+# is one mutable copy for every checkout: two checkouts building at
+# once (or one checkout committing a 3p change while another builds)
+# silently clobber each other's headers -- e.g. a libpciaccess rebuild
+# re-pins the tree and the installed pciaccess.h/irqhelp.h vanish
+# mid-build.  Pointing the consumer builds at $(BUILD)/overlay-include
+# (seeded from the prefix, then overridden per checkout) keeps those
+# races out of the fast-changing headers while the slow toolchain
+# stages (gcc/glibc/mig) stay shared in PREFIX.
+#
+# Usage: seed once after the prefix stages exist
+# (`make -C toolchain overlay-headers`), then edit headers under
+# $(BUILD)/overlay-include/<...> in this checkout and build consumers
+# against them; the shared prefix files stay untouched.  The overlay
+# defaults to the prefix include dir when unset, so existing builds
+# are unchanged until a checkout opts in.
+#
+# Variable semantics (do not conflate):
+#   OVERLAY_INCLUDE       include directory to prepend (may equal
+#                         $(PREFIX)/include when unset).
+#   HURD_PREFIX           the real install prefix; the virtio Makefile
+#                         derives $(HURD_PREFIX)/include/... paths (MIG
+#                         .defs inputs) from it, so it must never be
+#                         pointed at an include dir.
+#   HURD_INCLUDE          include dir for the MIG stub generation
+#                         (-I flag and .defs prerequisites); equals
+#                         OVERLAY_INCLUDE so overlay .defs win.
+OVERLAY_INCLUDE ?= $(PREFIX)/include
+HURD_INCLUDE ?= $(OVERLAY_INCLUDE)
 # Cross-compile flags shared by the virtio drivers and 9pfs (both link the
 # cross prefix the same way). VIRTIO_MAKEFLAGS adds HURD_SRC/HURD_PREFIX on
 # top; 9pfs inlines these directly with its own LIBS and MIG overrides.
 VIRTIO_COMMON_FLAGS = \
     PATH=$(PREFIX)/bin:$$PATH \
     CC=$(PREFIX)/bin/x86_64-gnu-gcc \
-    CPATH=$(PREFIX)/include
+    CPATH=$(OVERLAY_INCLUDE):$(PREFIX)/include
 
 VIRTIO_MAKEFLAGS = \
     $(VIRTIO_COMMON_FLAGS) \
     HURD_PREFIX=$(PREFIX) \
+    HURD_INCLUDE=$(HURD_INCLUDE) \
     HURD_SRC=$(REPO_ROOT)/3p/hurd \
     CFLAGS="$(CFLAGS)" \
     LIBS="shouldbeinlibc ihash ports iohelp fshelp trivfs pciaccess hurduser machuser irqhelp"
@@ -832,6 +883,18 @@ HURD_SERVERS_SUBDIRS ?= auth proc exec term ext2fs tmpfs fatfs \
 	storeio pfinet console init devnode pflocal boot \
 	hostmux usermux ftpfs shutdown rtc \
 	eth-multiplexer
+
+# Seed the per-checkout header overlay from the shared prefix.  The
+# overlay is a plain copy (not a symlink farm) so edits in this
+# checkout never write through to the shared prefix.  A manifest of
+# the seeded file hashes lets re-seeding refuse to clobber locally
+# edited files (see toolchain/overlay_seed.py; OVERLAY_FORCE=1 to
+# overwrite).  Consumers opt in with
+# OVERLAY_INCLUDE=$(BUILD)/overlay-include (see the HURD_INCLUDE
+# comment above).
+overlay-headers:
+	@mkdir -p $(BUILD)/overlay-include
+	@python3 $(REPO_ROOT)/toolchain/overlay_seed.py $(PREFIX)/include $(BUILD)/overlay-include
 
 virtio-9p: hurd libpciaccess libtrivfs libirqhelp
 	$(MAKE) -C $(VIRTIO_DIR) clean
