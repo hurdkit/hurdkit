@@ -149,7 +149,16 @@ LOCK          := flock
 LOCK_FILE     := $(IMG_DIR)/.build.lock
 SHA256SUM     ?= sha256sum
 
-.PHONY: all download check base check-base adopt-base accounts packages kernel provision stage
+# Publishable image: a standalone copy of PUBLISH_IMG with its free ext2
+# blocks zeroed (see scripts/zero_free_space.sh), for uploading as an xz
+# tarball or a compressed qcow2. PUBLISH_OUT defaults next to the stage
+# images; ZERO_QCOW2_COMPRESS=1 additionally writes qcow2 clusters
+# compressed.
+PUBLISH_IMG   ?= $(TEST_IMG)
+PUBLISH_OUT   ?= $(IMG_DIR)/hurd.publish.qcow2
+ZERO_QCOW2_COMPRESS ?= 0
+
+.PHONY: all download check base check-base adopt-base accounts packages kernel provision stage publish zero-free-space-test
 .PHONY: run run-nokvm ssh ssh-peon
 .PHONY: clean distclean clean-images rebuild no-rebuild-touch
 .PHONY: toolchain toolchain-clean toolchain-docker
@@ -298,6 +307,25 @@ $(BASE_IMG): $(EXTRACT_STAMP) scripts/prepare_base.sh scripts/partition.sh scrip
 		mv -f $(WORK_IMG).qcow2 "$$BASE"; \
 		rm -f $(WORK_IMG); \
 		cat "$$TMPFP" > "$$FP"; rm -f "$$TMPFP"'
+
+# Publish a standalone image with zeroed free blocks: scripts/
+# zero_free_space.sh refuses a dirty filesystem, zeroes the free ext2
+# blocks on a copy (the input is never written to) and publishes the
+# result atomically. The output has the input's format and no backing
+# file; compress it with xz (or set ZERO_QCOW2_COMPRESS=1 for a
+# cluster-compressed qcow2) to upload it.
+publish:
+	@if [ ! -f "$(PUBLISH_IMG)" ]; then \
+		echo "publish: $(PUBLISH_IMG) not found (build it first, for example with 'make packages')" >&2; \
+		exit 1; \
+	fi
+	@ZERO_QCOW2_COMPRESS="$(ZERO_QCOW2_COMPRESS)" bash scripts/zero_free_space.sh \
+		"$(abspath $(PUBLISH_IMG))" "$(abspath $(PUBLISH_OUT))"
+
+# Fixture test for the publish step: tiny self-generated ext2 images only
+# (no mounts, no real images; see tests/zero_free_space_test.sh).
+zero-free-space-test:
+	bash tests/zero_free_space_test.sh
 
 # Verify the base image without modifying it (and without converting it:
 # scripts/check_base.sh serves it read-only over NBD).  Needs

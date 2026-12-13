@@ -16,7 +16,7 @@ The Debian GNU/Hurd image is pinned to version `20260314` (see `VERSION` in the 
 
 ## Requirements
 
-Host tools for the image pipeline: `make`, `wget`, `tar`, `xz`, `qemu-system-x86_64`, `qemu-img` and `qemu-nbd` (QEMU), `flock` and `partx` (util-linux), `debugfs` and `e2fsck` (e2fsprogs), `nbdfuse` (libnbd), `openssl`, `ssh` and `ssh-keygen`, and `python3` with the `pexpect` module. Nothing has to be compiled on the host, and no root privileges are needed. KVM (`/dev/kvm`) is used for acceleration when available; the VM boots without it otherwise. FUSE (`/dev/fuse` and a setuid `fusermount3`) is used by `make provision` only, for the offline repair of the qcow2 image.
+Host tools for the image pipeline: `make`, `wget`, `tar`, `xz`, `qemu-system-x86_64`, `qemu-img` and `qemu-nbd` (QEMU), `flock` and `partx` (util-linux), `debugfs` and `e2fsck` (e2fsprogs), `zerofree` (publishing only, see below), `nbdfuse` (libnbd), `openssl`, `ssh` and `ssh-keygen`, and `python3` with the `pexpect` module. Nothing has to be compiled on the host, and no root privileges are needed. KVM (`/dev/kvm`) is used for acceleration when available; the VM boots without it otherwise. FUSE (`/dev/fuse` and a setuid `fusermount3`) is used by `make provision` only, for the offline repair of the qcow2 image.
 
 Toolchain builds download `binutils` and `gcc` source tarballs from ftp.gnu.org and install into `$HOME/opt/x86_64-gnu` (out-of-tree build artifacts under `build/` in this checkout, per-checkout so concurrent checkouts never share a build tree).
 
@@ -47,6 +47,8 @@ The 3p source checkouts (`mig`, `gnumach`, `glibc`, `hurd`, `9pfs`, `libpciacces
 | `make adopt-base` | Adopt an existing base (copied or symlinked in from another checkout) after verifying it read-only; records its fingerprint instead of rebuilding |
 | `make accounts` / `make packages` | Build the staged images on top of it: `hurd.accounts.qcow2` (accounts + SSH keys), then `hurd.packages.qcow2` (+ guest packages such as gdb) |
 | `make provision` | Alias for `accounts packages` (kept for the old provision-the-base habit; the base image itself is never provisioned in place) |
+| `make publish` | Write a standalone, upload-ready copy of `PUBLISH_IMG` (default `img/hurd.packages.qcow2`) to `PUBLISH_OUT` (default `img/hurd.publish.qcow2`) with its free ext2 blocks zeroed, so it compresses well; set `ZERO_QCOW2_COMPRESS=1` for compressed qcow2 clusters |
+| `make zero-free-space-test` | Fixture test of the publish step on tiny self-generated ext2 images (`tests/zero_free_space_test.sh`) |
 | `make run` | Boot from an overlay of the raw base; log in with the root password |
 | `make ssh` / `make ssh-peon` | SSH into the running VM (port 2222) |
 | `make toolchain` | Build the x86_64-gnu cross toolchain |
@@ -109,6 +111,37 @@ single-image flow in `scripts/provision_base.sh`):
 The test harnesses (`make virtio-test`, `make virtio-balloon-test`) boot
 from a CoW snapshot of the packages image (`qemu-img create`, not
 `convert`), which is the stage that carries both the SSH keys and gdb.
+
+### Publishing an image
+
+`make publish` writes a standalone copy of an image (by default the
+packages stage) with the free blocks of its ext2 root filesystem zeroed,
+for uploading as an xz tarball or a compressed qcow2. Deleted files
+leave their bytes in free blocks; without zeroing, that incompressible
+junk is carried into every published copy and dominates its compressed
+size. The stage images themselves are unchanged: the input is never
+written to, and they stay layered work images.
+
+`scripts/zero_free_space.sh` does the work on a copy and publishes it
+atomically (a failed run leaves no output and touches no pre-existing
+output file):
+
+```sh
+make publish    # img/hurd.packages.qcow2 -> img/hurd.publish.qcow2, zeroed
+ZERO_QCOW2_COMPRESS=1 make publish    # additionally compress qcow2 clusters
+xz img/hurd.publish.qcow2             # or upload the xz tarball instead
+```
+
+The script refuses a filesystem that `e2fsck -fn` does not report clean:
+zerofree trusts the block bitmaps, so a dirty filesystem could lose live
+data. Repair first (`make` already repairs its stage images after
+provisioning; use `scripts/fsck_qcow2.sh --repair` for other images).
+A qcow2 input's backing chain is read through and flattened, so the
+published file stands alone; the input chain must be intact. The script
+needs `zerofree` on `PATH` (the devShell provides it; the package is
+called `zerofree` in nixpkgs and Guix). `make zero-free-space-test`
+covers the behaviour on tiny fixtures, including the dirty-input and
+error cases.
 
 Tunables (image version, URL, MD5, memory, CPU count, SSH port, root password, guest packages) live at the top of the [Makefile](./Makefile).
 

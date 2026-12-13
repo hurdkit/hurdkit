@@ -27,6 +27,7 @@
             util-linux # flock, partx
             openssl # password hash for the offline preparation
             e2fsprogs # debugfs, e2fsck, dumpe2fs
+            zerofree # zero free blocks before publishing an image (make publish)
             libnbd # nbdfuse, for the offline repair of a qcow2 image
             openssh # ssh, scp, ssh-keygen
             (python3.withPackages (ps: [ ps.pexpect ])) # scripts/provision_guest.py
