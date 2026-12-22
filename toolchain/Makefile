@@ -1296,12 +1296,14 @@ overlay-headers:
 # default target builds every driver in one pass, so each hurdkit target
 # only (re)builds it and gates on the binaries it names.  The gate list
 # is per-driver because the repo Makefile builds more than each harness
-# installs (console .so modules, RPC clients, ...).  Prerequisites match
-# the historical spelling: 9p needs libtrivfs, the rest do not.
+# installs (console .so modules, RPC clients, ...).  libtrivfs is a
+# prerequisite of every driver, not just 9p: the one-pass build compiles
+# virtio-9p.o, which includes hurd/trivfs.h, and only the libtrivfs
+# stage installs that header.
 # $(1) = target/driver name, $(2) = space-separated gate binaries
 # (relative to $(VIRTIO_BUILD_DIR)), $(3) = extra prerequisites (optional).
 define virtio_driver_target
-virtio-$(1): hurd libpciaccess libirqhelp $(3)
+virtio-$(1): hurd libpciaccess libirqhelp libtrivfs $(3)
 	@exec 9>"$$(VIRTIO_SRC_DIR).lock"; flock 9; \
 	$$(MAKE) -C $$(VIRTIO_SRC_DIR) clean && \
 	$$(MAKE) -C $$(VIRTIO_SRC_DIR) $$(VIRTIO_MAKEFLAGS)
@@ -1317,7 +1319,7 @@ else
 VIRTIO_TREE_PREREQ :=
 endif
 
-$(eval $(call virtio_driver_target,9p,virtio-9p,$(VIRTIO_TREE_PREREQ) libtrivfs))
+$(eval $(call virtio_driver_target,9p,virtio-9p,$(VIRTIO_TREE_PREREQ)))
 $(eval $(call virtio_driver_target,balloon,virtio-balloon,$(VIRTIO_TREE_PREREQ)))
 $(eval $(call virtio_driver_target,gpu,virtio-gpu virtio-gpu-console.so,$(VIRTIO_TREE_PREREQ)))
 $(eval $(call virtio_driver_target,input,virtio-input virtio-input-console.so,$(VIRTIO_TREE_PREREQ)))
