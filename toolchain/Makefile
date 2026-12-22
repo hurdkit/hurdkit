@@ -1,7 +1,7 @@
 # Toolchain orchestration for x86_64-gnu cross build.
 # Backends: hostlocal (default, runs on this host) | docker (bind-mounts host dirs).
 #
-# Stages: fetch -> binutils -> gcc1 -> gnumach -> mig -> glibc -> gcc2 -> hurd -> 9pfs
+# Stages: fetch -> binutils -> gcc1 -> gnumach-headers -> mig -> gnumach -> glibc -> gcc2 -> hurd -> 9pfs
 # Each stage skips when its artifact is already installed in the prefix, so an
 # interrupted build is resumed by re-running the same target.
 # MIG is a host tool built from the 3P/mig checkout (MIG 1.8+): the released
@@ -76,7 +76,7 @@ BINUTILS_VER := 2.46.1
 GCC_VER      := 15.3.0
 
 .PHONY: all toolchain toolchain-clean fetch \
-	binutils gcc1 gnumach gnumach-kernel glibc gcc2 \
+	binutils gcc1 gnumach-headers gnumach gnumach-kernel glibc gcc2 \
 	mig hurd hurd-headers libpciaccess libpciaccess-clean libtrivfs libmachdev libirqhelp libuuid \
 	gpg-error gcrypt \
 	hurd-libstore parted storeio hurd-servers \
@@ -227,7 +227,10 @@ define install_gnumach_headers
 	rm -rf $(BUILD)/gnumach-src $(BUILD)/gnumach
 endef
 
-gnumach: gcc1
+# Install the gnumach headers only.  The generated MIG headers belong to the
+# gnumach target below, which needs mig; mig in turn is built against these
+# headers, so a fresh host has to run gnumach-headers -> mig -> gnumach.
+gnumach-headers: gcc1
 	@if cmp -s $(REPO_ROOT)/3p/gnumach/include/device/device.defs \
 	            $(PREFIX)/include/device/device.defs 2>/dev/null \
 	    && cmp -s $(REPO_ROOT)/3p/gnumach/include/mach/message.h \
@@ -246,6 +249,10 @@ gnumach: gcc1
 	    echo "gnumach: (re)installing shadow headers into $(MSI_PREFIX)"; \
 	    $(call install_gnumach_headers,$(MSI_PREFIX)); \
 	fi
+
+# Generate the shadow MIG headers.  mig is a prerequisite: on a fresh host it
+# does not exist yet when the headers above are installed.
+gnumach: gnumach-headers mig
 	# Generated MIG headers (device.h, device_request.h) are not part
 	# of install-data; generate them from the shadow defs so consumers
 	# prepending MSI_PREFIX see this checkout's device subsystem.
@@ -268,8 +275,8 @@ gnumach: gcc1
 	        $(PREFIX)/include/device/device.defs || { \
 	    echo "gate: installed device.defs differs from 3p/gnumach (concurrent checkout clobbered the shared prefix?)" >&2; exit 1; }
 
-# Build the gnumach kernel binary itself (the gnumach target above only
-# installs its headers), from the pinned 3p/gnumach checkout, for use as
+# Build the gnumach kernel binary itself (the gnumach target above does
+# not build one), from the pinned 3p/gnumach checkout, for use as
 # CUSTOM_KERNEL in a kernel-stage image (see the top-level Makefile).  The
 # kernel needs -mcmodel=kernel, which only the cross gcc accepts; configure
 # run without the cross tools in PATH silently records the host "CC = gcc"
@@ -446,7 +453,9 @@ gcc2: glibc tooldir
 # basic C types (int, char, short) that the Hurd .defs files refer to, which
 # the released tarball rejects. The checkout ships no generated configure
 # script and autoreconf writes into the source tree, so build from a copy.
-mig: gnumach
+# Depends on the installed gnumach headers (TARGET_CPPFLAGS below), not on the
+# gnumach target: that one needs mig to generate its shadow headers.
+mig: gnumach-headers
 	@if [ -x "$(PREFIX)/bin/mig" ]; then \
 	    echo "(skipping: mig already installed)"; \
 	else \
