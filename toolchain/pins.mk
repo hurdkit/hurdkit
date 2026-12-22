@@ -7,7 +7,7 @@
 3P_REPOS := \
 	mig:https://github.com/hurdkit/mig.git \
 	gnumach:https://github.com/hurdkit/gnumach.git \
-	glibc:https://sourceware.org/git/glibc.git \
+	glibc:https://github.com/hurdkit/glibc.git \
 	hurd:https://github.com/hurdkit/hurd.git \
 	parted:https://git.savannah.gnu.org/git/parted.git \
 	9pfs:https://github.com/hurdkit/9pfs.git \
