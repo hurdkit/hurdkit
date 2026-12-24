@@ -115,9 +115,13 @@ cd "$BUILD/glibc"
 CPPFLAGS="-idirafter /src/3p/hurd -idirafter $PREFIX/include -DUNIXOID_TRAPS=0" \
 CPATH="$PREFIX/include" CXX=false "$SRC/glibc/configure" \
     --host=x86_64-gnu --build=x86_64-pc-linux-gnu --prefix="$PREFIX" \
-    --enable-obsolete-rpc --disable-multilib
+    --enable-obsolete-rpc --disable-multilib \
+    --enable-pt_chown --libexecdir=/usr/lib
 make -j"$NPROC" MIG="$PREFIX/bin/mig -I$PREFIX/include"
-make install MIG="$PREFIX/bin/mig -I$PREFIX/include"
+# libexecdir is the guest path of pt_chown; see toolchain/Makefile.
+make install MIG="$PREFIX/bin/mig -I$PREFIX/include" inst_libexecdir="$PREFIX/libexec"
+# Built as root, the helper lands setuid root in the prefix; nothing runs it.
+rm -f "$PREFIX/libexec/pt_chown"
 rm -rf "$BUILD/glibc"
 
 echo "=== stage 6: gcc stage 2 ==="

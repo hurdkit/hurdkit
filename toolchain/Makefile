@@ -18,6 +18,14 @@ PREFIX    ?= $(HOME)/opt/x86_64-gnu
 # configure's libexecdir (console-run, runsystem), so configure must use
 # the guest path.
 HURD_LIBEXECDIR ?= /usr/libexec
+# The slave node of a pseudo terminal is a file of the guest filesystem, so
+# only root may give it to another user: without a setuid root helper,
+# grantpt and openpty fail for ordinary users.  The guest has the helper of
+# Debian's libc-bin, /usr/lib/pt_chown.  libc.so carries that path, so
+# configure gets the guest directory; make install gets the prefix's own,
+# where the helper of this build lands unused.
+GLIBC_PT_CHOWN_FLAGS = --enable-pt_chown --libexecdir=/usr/lib
+GLIBC_INSTALL_DIRS = inst_libexecdir=$(PREFIX)/libexec
 # Per-checkout build/output dirs under the repo root (see the top-level
 # Makefile): a shared ~/work dir lets concurrent checkouts rm -rf each
 # other's trees mid-build. PREFIX stays shared on purpose: it holds the
@@ -343,9 +351,9 @@ glibc: gnumach mig hurd-headers
 	    CPPFLAGS="-idirafter $(REPO_ROOT)/3p/hurd -idirafter $(PREFIX)/include -DUNIXOID_TRAPS=0" \
 	    CPATH=$(PREFIX)/include \
 	    $(REPO_ROOT)/3p/glibc/configure --host=x86_64-gnu --build=x86_64-pc-linux-gnu --prefix=$(PREFIX) \
-	        --enable-obsolete-rpc --disable-multilib && \
+	        --enable-obsolete-rpc --disable-multilib $(GLIBC_PT_CHOWN_FLAGS) && \
 	    PATH=$(PREFIX)/bin:$$PATH make -j$(NPROC) MIG="$(PREFIX)/bin/mig -I$(PREFIX)/include" && \
-	    PATH=$(PREFIX)/bin:$$PATH make install MIG="$(PREFIX)/bin/mig -I$(PREFIX)/include" && \
+	    PATH=$(PREFIX)/bin:$$PATH make install MIG="$(PREFIX)/bin/mig -I$(PREFIX)/include" $(GLIBC_INSTALL_DIRS) && \
 	    rm -rf $(BUILD)/glibc; \
 	fi
 	@echo "=== gate: glibc ==="
@@ -407,7 +415,7 @@ glibc-configure: gcc2
 	rm -rf $(GLIBC_BUILD_DIR) && mkdir -p $(GLIBC_BUILD_DIR) && cd $(GLIBC_BUILD_DIR) && \
 	$(GLIBC_CONFIGURE_ENV) \
 	$(REPO_ROOT)/3p/glibc/configure --host=x86_64-gnu --build=x86_64-pc-linux-gnu --prefix=$(PREFIX) \
-	    --enable-obsolete-rpc --disable-multilib
+	    --enable-obsolete-rpc --disable-multilib $(GLIBC_PT_CHOWN_FLAGS)
 	@echo "=== gate: glibc configured in $(GLIBC_BUILD_DIR) ==="
 
 glibc-build: gcc2
@@ -416,7 +424,7 @@ glibc-build: gcc2
 	    exit 1; }
 	cd $(GLIBC_BUILD_DIR) && \
 	PATH=$(PREFIX)/bin:$$PATH make -j$(NPROC) MIG="$(PREFIX)/bin/mig -I$(PREFIX)/include" && \
-	PATH=$(PREFIX)/bin:$$PATH make install MIG="$(PREFIX)/bin/mig -I$(PREFIX)/include"
+	PATH=$(PREFIX)/bin:$$PATH make install MIG="$(PREFIX)/bin/mig -I$(PREFIX)/include" $(GLIBC_INSTALL_DIRS)
 	@echo "=== gate: glibc (incremental) rebuilt against x86_64-gnu-g++ ==="
 	ls $(PREFIX)/lib/libc.so.* >/dev/null
 
@@ -424,9 +432,9 @@ glibc-rebuild: gcc2
 	rm -rf $(BUILD)/glibc && mkdir -p $(BUILD)/glibc && cd $(BUILD)/glibc && \
 	$(GLIBC_CONFIGURE_ENV) \
 	$(REPO_ROOT)/3p/glibc/configure --host=x86_64-gnu --build=x86_64-pc-linux-gnu --prefix=$(PREFIX) \
-	    --enable-obsolete-rpc --disable-multilib && \
+	    --enable-obsolete-rpc --disable-multilib $(GLIBC_PT_CHOWN_FLAGS) && \
 	PATH=$(PREFIX)/bin:$$PATH make -j$(NPROC) MIG="$(PREFIX)/bin/mig -I$(PREFIX)/include" && \
-	PATH=$(PREFIX)/bin:$$PATH make install MIG="$(PREFIX)/bin/mig -I$(PREFIX)/include" && \
+	PATH=$(PREFIX)/bin:$$PATH make install MIG="$(PREFIX)/bin/mig -I$(PREFIX)/include" $(GLIBC_INSTALL_DIRS) && \
 	rm -rf $(BUILD)/glibc
 	@echo "=== gate: glibc rebuilt against x86_64-gnu-g++ ==="
 	ls $(PREFIX)/lib/libc.so.* >/dev/null
