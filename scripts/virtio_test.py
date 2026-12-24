@@ -33,6 +33,7 @@ Exit codes: 0 every assertion passed, 1 at least one failed.
 """
 
 import os
+import re
 import subprocess
 import sys
 
@@ -91,12 +92,24 @@ def dump_guest_state(session):
 
 def phase1(session):
     status, out = session.run("/hurd/virtio-9p --selftest")
-    gate = all(
+    # The selftest prints the device's offered msize and the negotiated
+    # one.  The transport lowers any Tversion msize above V9P_MSIZE_MAX
+    # (4 MiB, the request buffer size) before posting it, so the
+    # negotiated value is min(offer, 4194304) on every QEMU: 4186112 was
+    # QEMU 11.1's own cap, which older QEMU does not apply (it echoes
+    # the 16 MiB request back and the clamp does the lowering).
+    msize_ok = False
+    device_m = re.search(r"(?m)^device msize=(\d+)$", out)
+    negotiated_m = re.search(r"(?m)^msize=(\d+)$", out)
+    if device_m and negotiated_m:
+        device = int(device_m.group(1))
+        negotiated = int(negotiated_m.group(1))
+        msize_ok = negotiated == min(device, 4194304)
+    gate = msize_ok and all(
         line in out
         for line in (
             "mount tag feature negotiated",
             "Rversion ok",
-            "msize=4186112",
             "version=9P2000.L",
         )
     )
