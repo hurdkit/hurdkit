@@ -452,6 +452,39 @@ def install_packages(session, packages):
             raise GuestError(f"{package} is missing after the installation")
 
 
+def match_mach_headers(session):
+    """Make <mach.h> compile.
+
+    libc0.3-dev ships a mach/mach_host.h which was generated from the GNU
+    Mach headers it was built against, but depends on gnumach-dev without
+    a version.  Installing packages can therefore bring in a newer
+    libc0.3-dev and leave an older gnumach-dev beside it, and then no
+    program which includes <mach.h> can be compiled.  Only gnumach-dev is
+    brought up to date: apt would otherwise upgrade the other packages of
+    the GNU Mach source along with it, the kernel of the image among them.
+    """
+    probe = (
+        "! command -v gcc >/dev/null || "
+        "printf '#include <mach.h>\\nint main (void) { return 0; }\\n' "
+        "| gcc -fsyntax-only -x c -"
+    )
+    if session.run_command(probe, "mach_headers") == 0:
+        return
+
+    print("Upgrading gnumach-dev to match libc0.3-dev...", flush=True)
+    status = session.run_command(
+        "apt-get update -o Acquire::Languages=none && "
+        "DEBIAN_FRONTEND=noninteractive apt-get -y "
+        "-o APT::Get::Upgrade-By-Source-Package=false "
+        "install --only-upgrade gnumach-dev && apt-get clean",
+        "gnumach_dev",
+    )
+    if status != 0:
+        raise GuestError(f"The upgrade of gnumach-dev failed with status {status}")
+    if session.run_command(probe, "mach_headers") != 0:
+        raise GuestError("A program which includes <mach.h> does not compile")
+
+
 def set_account_password(session, account, password):
     """Set the password of an account in the guest.
 
@@ -820,6 +853,7 @@ def stage_packages(session, run_apt_upgrade, packages, rm_packages):
     disable_unreleased_suite(session)
     remove_packages(session, rm_packages)
     install_packages(session, packages)
+    match_mach_headers(session)
 
     if session.run_command("test -f /root/.provisioned", "marker") == 0:
         print("Image is already provisioned.", flush=True)
