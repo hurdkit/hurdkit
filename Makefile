@@ -895,7 +895,8 @@ $(HURD_VM_IMG): $(TEST_IMG) scripts/provision_stage.sh scripts/provision_guest.p
         $(VIRTIO_BALLOON_BIN) $(VIRTIO_BLK_STATIC) \
         $(VIRTIO_NET_BIN) $(VIRTIO_9P_BIN) \
         $(BUILD)/hurd/storeio/storeio.static \
-        3p/9pfs/9pfs cfg/grub.cfg cfg/network/interfaces cfg/motd $(HURD_SOURCES) Makefile \
+        3p/9pfs/9pfs cfg/grub.cfg cfg/grub.d/09_hurdkit cfg/network/interfaces cfg/motd \
+        $(HURD_SOURCES) Makefile \
         $(SHIPPED_LIB_PREREQS) $(GLIBC_SHIPPED_PREREQS)
 	rm -rf $(HURD_OVERLAY_DIR)
 	$(MKDIR_P) $(HURD_OVERLAY_DIR)/hurd
@@ -1013,6 +1014,17 @@ $(HURD_VM_IMG): $(TEST_IMG) scripts/provision_stage.sh scripts/provision_guest.p
 	chmod 644 $(HURD_OVERLAY_DIR)/boot/gnumach-1.8-hurdkit.gz || exit 1
 	cp cfg/grub.cfg $(HURD_OVERLAY_DIR)/boot/grub/grub.cfg || exit 1
 	chmod 644 $(HURD_OVERLAY_DIR)/boot/grub/grub.cfg || exit 1
+	# apt's upgrade of a GNU Mach package runs update-grub, which writes
+	# grub.cfg anew: /etc/grub.d/09_hurdkit puts the virtio entry back, from
+	# the copy of cfg/grub.cfg kept here.  The last command fails the build if
+	# the script no longer finds that entry.
+	$(MKDIR_P) $(HURD_OVERLAY_DIR)/etc/grub.d $(HURD_OVERLAY_DIR)/usr/share/hurdkit
+	cp cfg/grub.cfg $(HURD_OVERLAY_DIR)/usr/share/hurdkit/grub.cfg
+	chmod 644 $(HURD_OVERLAY_DIR)/usr/share/hurdkit/grub.cfg
+	cp cfg/grub.d/09_hurdkit $(HURD_OVERLAY_DIR)/etc/grub.d/09_hurdkit
+	chmod 755 $(HURD_OVERLAY_DIR)/etc/grub.d/09_hurdkit
+	HURDKIT_GRUB_CFG=$(HURD_OVERLAY_DIR)/usr/share/hurdkit/grub.cfg \
+	    sh $(HURD_OVERLAY_DIR)/etc/grub.d/09_hurdkit | grep -q '/hurd/virtio-blk.static'
 	SSH_PORT="$(SSH_PORT)" $(MAKE) stage STAGE=kernel \
 		VARIANT="$(abspath $@)" \
 		STAGE_INPUT="$(abspath $(TEST_IMG))" \

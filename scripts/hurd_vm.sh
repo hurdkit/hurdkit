@@ -405,6 +405,8 @@ select_grub_entry() {
     # overlay is the right place to override that for MODE=rumpdisk, whose
     # RumpDisk entry is second.  Entry order in cfg/grub.cfg:
     #   0 = Debian GNU/Hurd virtio, 1 = RumpDisk, 2 = recovery.
+    # After update-grub in the guest (cfg/grub.d/09_hurdkit), entry 0 is still
+    # the virtio one and entry 1 is the first of 10_hurd's, which loads rumpdisk.
     # A fresh overlay inherits the shipped virtio default, so virtio mode
     # only rewrites a reused overlay that a previous rumpdisk run left at
     # entry 1.  Editing the base image would desync it from cfg/grub.cfg,

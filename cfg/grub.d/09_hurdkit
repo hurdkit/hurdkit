@@ -1,0 +1,17 @@
+#!/bin/sh
+# Hurdkit's virtio-blk boot entry, for update-grub.
+#
+# update-grub, which the GNU Mach packages run when apt upgrades them,
+# writes grub.cfg anew from /etc/grub.d.  The entries 10_hurd makes load
+# rumpdisk, which does not drive a virtio-blk disk, so the guest would not
+# boot again.  This prints the virtio entry the image was built with, out of
+# the copy of cfg/grub.cfg in the image; sorted before 10_hurd, it stays the
+# default.
+set -e
+cfg=${HURDKIT_GRUB_CFG:-/usr/share/hurdkit/grub.cfg}
+entry=$(sed -n "/^menuentry 'Debian GNU\/Hurd virtio' /,/^}/p" "$cfg")
+if [ -z "$entry" ]; then
+    echo "09_hurdkit: no 'Debian GNU/Hurd virtio' entry in $cfg" >&2
+    exit 1
+fi
+printf '%s\n' "$entry"
