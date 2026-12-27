@@ -132,7 +132,9 @@ def phase2(session):
     vh.record("phase2 9pfs mount", status == 0,
               f"rc={status}, {out.strip()[-500:]}")
 
-    status, _ = session.run("echo hello > /host/greeting.txt")
+    # 9pfs writes behind. Flush on the writing descriptor before the
+    # host reads the file, including any data buffered on this open.
+    status, _ = session.run("echo hello | dd of=/host/greeting.txt conv=fsync")
     vh.record("phase2 guest write", status == 0, f"rc={status}")
     try:
         with open(os.path.join(SHARE, "greeting.txt"), encoding="utf-8") as f:
@@ -155,7 +157,7 @@ def phase2(session):
 
 def phase3(session):
     # creation both ways, nested directories
-    status, _ = session.run("mkdir -p /host/a/b/c && echo x > /host/a/b/c/f")
+    status, _ = session.run("mkdir -p /host/a/b/c && echo x | dd of=/host/a/b/c/f conv=fsync")
     vh.record("phase3 nested creation", status == 0, f"rc={status}")
     vh.record(
         "phase3 nested creation on host",
@@ -163,13 +165,13 @@ def phase3(session):
     )
 
     # content integrity, both directions, small and large
-    status, _ = session.run("dd if=/dev/urandom of=/host/big1m bs=1M count=1",
+    status, _ = session.run("dd if=/dev/urandom of=/host/big1m bs=1M count=1 conv=fsync",
                             timeout=vh.LONG_TIMEOUT)
     ok = status == 0 and host_md5(os.path.join(SHARE, "big1m")) == \
         session.run("md5sum /host/big1m")[1].split()[0]
     vh.record("phase3 1 MiB guest->host", ok, f"rc={status}")
 
-    status, _ = session.run("dd if=/dev/urandom of=/host/big64m bs=1M count=64",
+    status, _ = session.run("dd if=/dev/urandom of=/host/big64m bs=1M count=64 conv=fsync",
                             timeout=vh.LONG_TIMEOUT)
     ok = status == 0 and host_md5(os.path.join(SHARE, "big64m")) == \
         session.run("md5sum /host/big64m")[1].split()[0]
@@ -230,12 +232,13 @@ def phase3(session):
               status == 0 and out.strip() == "1001", out.strip())
 
     # concurrent readers/writers
-    session.run(
-        "(dd if=/dev/urandom of=/host/conc1 bs=1M count=4 & "
-        "dd if=/dev/urandom of=/host/conc2 bs=1M count=4 & wait)",
+    status, _ = session.run(
+        "(dd if=/dev/urandom of=/host/conc1 bs=1M count=4 conv=fsync & first=$!; "
+        "dd if=/dev/urandom of=/host/conc2 bs=1M count=4 conv=fsync & second=$!; "
+        "wait $first; rc=$?; wait $second && test $rc -eq 0)",
         timeout=vh.LONG_TIMEOUT,
     )
-    ok = all(
+    ok = status == 0 and all(
         session.run(f"md5sum /host/conc{n}")[1].split()[0]
         == host_md5(os.path.join(SHARE, f"conc{n}"))
         for n in (1, 2)
