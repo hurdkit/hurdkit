@@ -935,6 +935,13 @@ GLIBC_SHIPPED_LIBS := \
 	libBrokenLocale.so.1
 GLIBC_SHIPPED_PREREQS := $(addprefix $(PREFIX)/lib/,$(GLIBC_SHIPPED_LIBS))
 
+# clean-shared (and clean-artifacts) removes these installed libraries while
+# the image targets still list them as prerequisites.  Reinstall the whole
+# ordered glibc stage in one go instead of failing with "No rule to make
+# target" when the image build runs first.
+$(GLIBC_SHIPPED_PREREQS) &:
+	$(MAKE) -C toolchain glibc
+
 glibc-libs-clean:
 	$(RM) $(GLIBC_SHIPPED_PREREQS)
 

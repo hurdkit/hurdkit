@@ -34,12 +34,12 @@ GLIBC_INSTALL_DIRS = inst_libexecdir=$(PREFIX)/libexec
 BUILD     ?= $(REPO_ROOT)/build
 SRC       ?= $(REPO_ROOT)/build/src
 # Per-checkout shadow prefix for the MSI-sensitive artifacts (see the
-# isolation note at the libpciaccess target): gnumach device headers and
-# libirqhelp install here in both modes, and libpciaccess installs here
-# under the opt-in MSI_X build; the default INTx build keeps using the
-# shared PREFIX so one checkout's MSI work cannot contaminate another's
-# headers or libraries.  The slow stages (binutils/gcc/glibc/mig) and
-# libmachuser (generated MIG stubs, additive weak symbols) stay shared.
+# isolation note at the libpciaccess target): gnumach device headers install
+# here in both modes; libirqhelp and libpciaccess install here under the
+# opt-in MSI_X build, while the default INTx build installs and links them in
+# the shared PREFIX so one checkout's MSI work cannot contaminate another's
+# libraries.  The slow stages (binutils/gcc/glibc/mig) and libmachuser
+# (generated MIG stubs, additive weak symbols) stay shared.
 MSI_PREFIX ?= $(BUILD)/msi-prefix
 NPROC     := $(shell nproc)
 BACKEND   ?= hostlocal
@@ -74,6 +74,10 @@ lib_has_archive_symbol = $(PREFIX)/bin/x86_64-gnu-nm $(1) 2>/dev/null | grep -qE
 # refreshes the archive the default build actually links.
 LIBPCIACCESS_PREFIX = $(if $(filter 1,$(VIRTIO_MSIX)),$(MSI_PREFIX),$(PREFIX))
 LIBPCIACCESS_FP_FILE = $(LIBPCIACCESS_PREFIX)/lib/libpciaccess.fp
+# libirqhelp uses the same mode boundary: INTx virtio drivers link -lirqhelp
+# from the shared PREFIX, while MSI-X drivers and the shipped image use the
+# shadow MSI_PREFIX copy.
+LIBIRQHELP_PREFIX = $(if $(filter 1,$(VIRTIO_MSIX)),$(MSI_PREFIX),$(PREFIX))
 # Fingerprint of the pinned source tree (HEAD plus file contents) so
 # .c-only changes and pin moves invalidate the installed library even when
 # the public header is unchanged. FORCE_LIBPCIACCESS=1 skips the reuse check.
@@ -340,8 +344,16 @@ hurd-headers: gcc1
 	@cmp -s $(REPO_ROOT)/3p/hurd/libirqhelp/irqhelp.h $(PREFIX)/include/hurd/irqhelp.h || { \
 	    echo "gate: installed hurd/irqhelp.h differs from 3p/hurd (concurrent checkout clobbered the shared prefix?)" >&2; exit 1; }
 
+# Libraries this stage installs that consumers require (libpciaccess links
+# machuser/hurduser; the image ships them all).  The skip predicate checks
+# every one so a partial prefix cleanup rebuilds glibc instead of skipping
+# on libc alone.
+GLIBC_REQUIRED_LIBS := \
+	libc.so.* libc_malloc_debug.so.* libpthread.so.* \
+	libhurduser.so.* libmachuser.so.* libm.so.* libdl.so.* \
+	librt.so.* libanl.so.* libresolv.so.* libBrokenLocale.so.*
 glibc: gnumach mig hurd-headers
-	@if ls $(PREFIX)/lib/libc.so.* >/dev/null 2>&1; then \
+	@if ls $(addprefix $(PREFIX)/lib/,$(GLIBC_REQUIRED_LIBS)) >/dev/null 2>&1; then \
 	    echo "(skipping: libc already installed)"; \
 	else \
 	    rm -rf $(BUILD)/glibc && mkdir -p $(BUILD)/glibc && cd $(BUILD)/glibc && \
@@ -357,7 +369,7 @@ glibc: gnumach mig hurd-headers
 	    rm -rf $(BUILD)/glibc; \
 	fi
 	@echo "=== gate: glibc ==="
-	ls $(PREFIX)/lib/libc.so.* >/dev/null
+	ls $(addprefix $(PREFIX)/lib/,$(GLIBC_REQUIRED_LIBS)) >/dev/null
 
 # Stage 2 builds without --with-sysroot (see the stage 6 note in
 # stuff/crosscompile_plan.md), so the target tools, libraries and headers
@@ -515,7 +527,10 @@ hurd: mig glibc
 # (e33aa5fd) adds the machuser/hurduser libraries that backend needs.
 # zlib is disabled: the translator does not read compressed pci.ids, and the
 # host's zlib is a Linux build that must not end up in a Hurd binary.
-libpciaccess:
+# Depends on glibc because the GNU/Hurd backend links machuser/hurduser:
+# after clean-shared/clean-artifacts a direct image-build invocation of this
+# target must reinstall glibc instead of failing Meson's find_library.
+libpciaccess: glibc
 	@command -v meson >/dev/null 2>&1 || { \
 	    echo "libpciaccess: meson is required on the host"; exit 1; \
 	}
@@ -559,7 +574,7 @@ libpciaccess:
 	            -Dzlib=disabled -Dprefix=$(LIBPCIACCESS_PREFIX) -Dlibdir=lib && \
 	        meson compile -C $(BUILD)/libpciaccess/build && \
 	        meson install -C $(BUILD)/libpciaccess/build && \
-	        rm -rf $(BUILD)/libpciaccess; \
+	        rm -rf $(BUILD)/libpciaccess || exit 1; \
 	    fi; \
 	    if [ "$$need_static" = yes ]; then \
 	        rm -rf $(BUILD)/libpciaccess-static && \
@@ -574,9 +589,9 @@ libpciaccess:
 	        mkdir -p "$$libdir" && \
 	        cp $(BUILD)/libpciaccess-static/build/src/libpciaccess.a \
 	            "$$libdir/libpciaccess.a" && \
-	        rm -rf $(BUILD)/libpciaccess-static; \
+	        rm -rf $(BUILD)/libpciaccess-static || exit 1; \
 	    fi; \
-	    mkdir -p "$$libdir" && printf '%s\n' "$$fp" > "$$fpfile"; \
+	    mkdir -p "$$libdir" && printf '%s\n' "$$fp" > "$$fpfile" || exit 1; \
 	fi
 	@echo "=== gate: libpciaccess ==="
 	ls $(LIBPCIACCESS_PREFIX)/lib/libpciaccess.so \
@@ -633,10 +648,11 @@ libtrivfs: hurd mig
 # NOTE: libirqhelp's source calls device_intr_alloc_msi/release_msi
 # unconditionally, so it must compile against the shadow
 # $(MSI_PREFIX)/include/device/device.h (with MSI prototypes) in both
-# modes; mode only selects which gates/link path consume the result.
+# modes; mode selects the install prefix (shared PREFIX for INTx, shadow
+# MSI_PREFIX for MSI-X) and the extra gate checks.
 # -isystem keeps in-tree headers winning over the shadow copy.
 libirqhelp: hurd mig
-	@if ls $(MSI_PREFIX)/lib/libirqhelp.so >/dev/null 2>&1 \
+	@if ls $(LIBIRQHELP_PREFIX)/lib/libirqhelp.so >/dev/null 2>&1 \
 	    && { [ "$(VIRTIO_MSIX)" != 1 ] \
 	         || { grep -q "irqhelp_install_msix_handler" $(MSI_PREFIX)/include/hurd/irqhelp.h 2>/dev/null \
 	              && grep -q "device_intr_alloc_msi" $(MSI_PREFIX)/include/device/device.h 2>/dev/null \
@@ -658,10 +674,10 @@ libirqhelp: hurd mig
 	        --without-parted --without-libtirpc --without-libdaemon \
 	        --without-rump --without-acpica --without-libcrypt --disable-profile && \
 	    make -C libirqhelp && \
-	    make -C libirqhelp install prefix=$(MSI_PREFIX); \
+	    make -C libirqhelp install prefix=$(LIBIRQHELP_PREFIX); \
 	fi
 	@echo "=== gate: libirqhelp ==="
-	ls $(MSI_PREFIX)/lib/libirqhelp.so $(MSI_PREFIX)/include/hurd/irqhelp.h >/dev/null
+	ls $(LIBIRQHELP_PREFIX)/lib/libirqhelp.so $(LIBIRQHELP_PREFIX)/include/hurd/irqhelp.h >/dev/null
 	@if [ "$(VIRTIO_MSIX)" = 1 ]; then \
 	    grep -q "irqhelp_install_msix_handler" $(MSI_PREFIX)/include/hurd/irqhelp.h || { \
 	        echo "gate: shadow hurd/irqhelp.h lacks irqhelp_install_msix_handler" >&2; exit 1; }; \
@@ -1033,7 +1049,8 @@ storeio: hurd mig parted
 # Invalid argument") and the guest never mounts its root.  With
 # PARTED_LIBS set, boot_store_types gains "part", ext2fs.static links
 # libstore_part.a, and Makeconf's .static rule appends $(PARTED_LIBS).
-hurd-servers: hurd mig parted
+# pci-arbiter links libpciaccess, so the server build must refresh it too.
+hurd-servers: hurd mig parted libpciaccess
 	rm -rf $(BUILD)/hurd-servers-src $(BUILD)/hurd-servers && \
 	cp -a $(REPO_ROOT)/3p/hurd $(BUILD)/hurd-servers-src && \
 	find $(BUILD)/hurd-servers-src \( -name '*.a' -o -name '*.o' \) -delete && \
@@ -1358,10 +1375,9 @@ $(eval $(call virtio_driver_target,net,virtio-net vnet-client,$(VIRTIO_TREE_PRER
 # The static libraries for shouldbeinlibc, ihash, ports, iohelp, fshelp,
 # trivfs, machdev, pciaccess, hurduser, machuser and irqhelp must be
 # pre-installed (built by the hurd/libtrivfs/libmachdev/libirqhelp/
-# libpciaccess targets; pciaccess comes from the active LIBPCIACCESS_PREFIX
-# and irqhelp from the shadow MSI_PREFIX, the rest from PREFIX). The pin
-# in 3p/hurd blocks those targets here, so we check explicitly instead of
-# declaring a make dependency.
+# libpciaccess targets; pciaccess and irqhelp come from their mode-selected
+# prefixes, the rest from PREFIX). The pin in 3p/hurd blocks those targets
+# here, so we check explicitly instead of declaring a make dependency.
 virtio-blk-static: libmachdev libpciaccess $(VIRTIO_TREE_PREREQ)
 	@exec 9>"$(VIRTIO_SRC_DIR).lock"; flock 9; \
 	$(MAKE) -C $(VIRTIO_SRC_DIR) clean && \
@@ -1371,7 +1387,7 @@ virtio-blk-static: libmachdev libpciaccess $(VIRTIO_TREE_PREREQ)
 	for pair in shouldbeinlibc=$(PREFIX)/lib ihash=$(PREFIX)/lib ports=$(PREFIX)/lib \
 	            iohelp=$(PREFIX)/lib fshelp=$(PREFIX)/lib trivfs=$(PREFIX)/lib \
 	            machdev=$(PREFIX)/lib hurduser=$(PREFIX)/lib machuser=$(PREFIX)/lib \
-	            pciaccess=$(LIBPCIACCESS_PREFIX)/lib irqhelp=$(MSI_PREFIX)/lib; do \
+	            pciaccess=$(LIBPCIACCESS_PREFIX)/lib irqhelp=$(LIBIRQHELP_PREFIX)/lib; do \
 	    lib=$${pair%%=*}; dir=$${pair#*=}; \
 	    [ -f "$$dir/lib$${lib}.a" ] || missing="$$missing lib$${lib}.a"; \
 	done; \
