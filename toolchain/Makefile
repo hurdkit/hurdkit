@@ -177,7 +177,7 @@ all: toolchain
 
 ifeq ($(BACKEND),hostlocal)
 
-toolchain: 3p-pin fetch binutils gcc1 gnumach mig glibc gcc2 gpg-error gcrypt hurd libpciaccess libtrivfs libirqhelp 9pfs virtio-9p
+toolchain: 3p-pin fetch binutils gcc1 gnumach mig glibc gcc2 gpg-error gcrypt hurd libpciaccess libtrivfs libirqhelp libmachdev hurd-libstore libuuid parted 9pfs virtio-9p
 
 fetch: 3p-pin | $(SRC) $(BUILD)
 	cd $(SRC) && \
@@ -493,8 +493,16 @@ mig: gnumach-headers
 	@echo "=== gate: mig ==="
 	$(PREFIX)/bin/mig --help | head -1
 
+# Libraries installed into the shared prefix by the hurd stage.  Keep in
+# sync with HURD_PREFIX_LIBS in the top-level Makefile: clean-shared
+# deletes them, so `make toolchain` must rebuild and reinstall them.
+HURD_STAGE_LIBS := libshouldbeinlibc libihash libps libiohelp \
+	libports libcons libpipe libpager libfshelp libftpconn \
+	libhurd-slab libbpf libhurdbugaddr
+HURD_STAGE_ARTIFACTS = $(addprefix $(PREFIX)/lib/,$(foreach lib,$(HURD_STAGE_LIBS),$(lib).a $(lib)_pic.a $(lib).so))
+
 hurd: mig glibc
-	@if ls $(PREFIX)/lib/libshouldbeinlibc.so >/dev/null 2>&1; then \
+	@if ls $(HURD_STAGE_ARTIFACTS) >/dev/null 2>&1; then \
 	    echo "(skipping: hurd libraries already installed)"; \
 	else \
 	    rm -rf $(BUILD)/hurd-src $(BUILD)/hurd && \
@@ -510,17 +518,20 @@ hurd: mig glibc
 	        --host=x86_64-gnu --build=x86_64-pc-linux-gnu --prefix=$(PREFIX) \
 	        --without-parted --without-libtirpc --without-libdaemon \
 	        --without-rump --without-acpica --without-libcrypt --disable-profile && \
-	    for d in libshouldbeinlibc libihash libiohelp libports libpager libfshelp; do \
-	        make -C $$d; \
+	    hurd_version=$$(sed -n 's/^package-version := //p' config.make); \
+	    sed -e "s/MASTER_HURD_VERSION/\"$$hurd_version\"/" \
+	        < $(BUILD)/hurd-src/version.h.in > $(BUILD)/hurd/version.h && \
+	    for d in $(HURD_STAGE_LIBS); do \
+	        make -C $$d || exit 1; \
 	    done && \
-	    for d in libshouldbeinlibc libihash libiohelp libports libpager libfshelp; do \
-	        make -C $$d install; \
+	    for d in $(HURD_STAGE_LIBS); do \
+	        make -C $$d install || exit 1; \
 	    done && \
 	    make -C hurd install-headers && \
 	    rm -rf $(BUILD)/hurd-src $(BUILD)/hurd; \
 	fi
 	@echo "=== gate: hurd libraries ==="
-	ls $(PREFIX)/lib/libshouldbeinlibc.so $(PREFIX)/include/hurd/io.h >/dev/null
+	ls $(HURD_STAGE_ARTIFACTS) $(PREFIX)/include/hurd/io.h >/dev/null
 
 # libpciaccess is built with meson, not autotools. The GNU/Hurd backend is
 # selected by the cross file's system = 'gnu'; the pinned upstream commit
@@ -652,7 +663,7 @@ libtrivfs: hurd mig
 # MSI_PREFIX for MSI-X) and the extra gate checks.
 # -isystem keeps in-tree headers winning over the shadow copy.
 libirqhelp: hurd mig
-	@if ls $(LIBIRQHELP_PREFIX)/lib/libirqhelp.so >/dev/null 2>&1 \
+	@if ls $(LIBIRQHELP_PREFIX)/lib/libirqhelp.a $(LIBIRQHELP_PREFIX)/lib/libirqhelp.so >/dev/null 2>&1 \
 	    && { [ "$(VIRTIO_MSIX)" != 1 ] \
 	         || { grep -q "irqhelp_install_msix_handler" $(MSI_PREFIX)/include/hurd/irqhelp.h 2>/dev/null \
 	              && grep -q "device_intr_alloc_msi" $(MSI_PREFIX)/include/device/device.h 2>/dev/null \
@@ -677,7 +688,7 @@ libirqhelp: hurd mig
 	    make -C libirqhelp install prefix=$(LIBIRQHELP_PREFIX); \
 	fi
 	@echo "=== gate: libirqhelp ==="
-	ls $(LIBIRQHELP_PREFIX)/lib/libirqhelp.so $(LIBIRQHELP_PREFIX)/include/hurd/irqhelp.h >/dev/null
+	ls $(LIBIRQHELP_PREFIX)/lib/libirqhelp.a $(LIBIRQHELP_PREFIX)/lib/libirqhelp.so $(LIBIRQHELP_PREFIX)/include/hurd/irqhelp.h >/dev/null
 	@if [ "$(VIRTIO_MSIX)" = 1 ]; then \
 	    grep -q "irqhelp_install_msix_handler" $(MSI_PREFIX)/include/hurd/irqhelp.h || { \
 	        echo "gate: shadow hurd/irqhelp.h lacks irqhelp_install_msix_handler" >&2; exit 1; }; \
@@ -855,7 +866,11 @@ gcrypt: gpg-error
 # which is what the parted configure check looks for; the storeio target
 # then rebuilds the tree with --with-parted.
 hurd-libstore: hurd mig
-	@if [ -f "$(PREFIX)/lib/libstore.a" ]; then \
+	@if [ -f "$(PREFIX)/lib/libstore.a" ] && [ -f "$(PREFIX)/lib/libnetfs.a" ] \
+	    && [ -f "$(PREFIX)/lib/libdiskfs.a" ] \
+	    && [ -f "$(PREFIX)/lib/libstore.so.0.3" ] \
+	    && [ -f "$(PREFIX)/lib/libnetfs.so.0.3" ] \
+	    && [ -f "$(PREFIX)/lib/libdiskfs.so.0.3" ]; then \
 	    echo "(skipping: libstore already installed)"; \
 	else \
 	    rm -rf $(BUILD)/hurd-libstore-src $(BUILD)/hurd-libstore && \
@@ -882,12 +897,16 @@ hurd-libstore: hurd mig
 	    PATH=$(PREFIX)/bin:$$PATH CFLAGS="$(CFLAGS)" make -C libfshelp -j$(NPROC) && \
 	    PATH=$(PREFIX)/bin:$$PATH CFLAGS="$(CFLAGS)" make -C libnetfs -j$(NPROC) && \
 	    PATH=$(PREFIX)/bin:$$PATH CFLAGS="$(CFLAGS)" make -C libstore -j$(NPROC) && \
+	    PATH=$(PREFIX)/bin:$$PATH CFLAGS="$(CFLAGS)" make -C libdiskfs -j$(NPROC) && \
 	    PATH=$(PREFIX)/bin:$$PATH CFLAGS="$(CFLAGS)" make -C libnetfs install && \
 	    PATH=$(PREFIX)/bin:$$PATH CFLAGS="$(CFLAGS)" make -C libstore install && \
+	    PATH=$(PREFIX)/bin:$$PATH CFLAGS="$(CFLAGS)" make -C libdiskfs install && \
 	    rm -rf $(BUILD)/hurd-libstore-src $(BUILD)/hurd-libstore; \
 	fi
 	@echo "=== gate: libstore ==="
-	ls $(PREFIX)/lib/libstore.a $(PREFIX)/lib/libstore.so.0.3 >/dev/null
+	ls $(PREFIX)/lib/libstore.a $(PREFIX)/lib/libstore.so.0.3 \
+	    $(PREFIX)/lib/libnetfs.a $(PREFIX)/lib/libnetfs.so.0.3 \
+	    $(PREFIX)/lib/libdiskfs.a $(PREFIX)/lib/libdiskfs.so.0.3 >/dev/null
 
 # libuuid is required by libparted, which the Hurd's libstore needs for its
 # "part" store class (the partition device nodes /dev/wd0sN).  The cross
