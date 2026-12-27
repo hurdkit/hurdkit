@@ -1215,16 +1215,18 @@ distclean:
 # stages: Hurd, glibc, libpciaccess, parted/uuid, gpg-error/gcrypt.  The
 # stages skip on installed-artifact existence, so clearing these forces a
 # rebuild; compilers, mig, headers, the GCC runtime and binutils stay in
-# place.  PREFIX is shared between checkouts, so this rule touches no
-# per-checkout tree and should be run only when no other checkout is
-# building (a separate rule so a workbranch can clear only these installs).
-# The per-checkout MSI_PREFIX shadow installs are cleaned by clean-artifacts.
-# Rebuild the shared prefix with "make toolchain" after this rule: the stages
-# are order-dependent, so glibc must be reinstalled before libpciaccess and
-# the Hurd libraries can relink.
+# place.  Every entry must be reinstalled by `make toolchain` (keep in
+# sync with the stages in toolchain/Makefile).  PREFIX is shared between
+# checkouts, so this rule touches no per-checkout tree and should be run
+# only when no other checkout is building (a separate rule so a workbranch
+# can clear only these installs).  The per-checkout MSI_PREFIX shadow
+# installs are cleaned by clean-artifacts.  Rebuild the shared prefix with
+# "make toolchain" after this rule: the stages are order-dependent, so
+# glibc must be reinstalled before libpciaccess and the Hurd libraries
+# can relink.
 HURD_PREFIX_LIBS := \
 	libbpf libcons libdiskfs libfshelp libftpconn libhurdbugaddr \
-	libhurd-slab libihash libiohelp libirqhelp liblwip libmachdev \
+	libhurd-slab libihash libiohelp libirqhelp libmachdev \
 	libnetfs libpager libpipe libports libps libshouldbeinlibc \
 	libstore libtrivfs
 EXTRA_PREFIX_LIBS := \

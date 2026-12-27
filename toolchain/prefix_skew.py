@@ -31,7 +31,7 @@ import time
 LIBS = (
     "libshouldbeinlibc libihash libiohelp libports libpager libfshelp "
     "libtrivfs libnetfs libdiskfs libstore libpipe libbpf libcons "
-    "libftpconn libhurdbugaddr libhurd-slab libmachdev libirqhelp "
+    "libftpconn libhurdbugaddr libhurd-slab libmachdev libirqhelp libps "
     "libhurduser libmachuser libpciaccess libparted libuuid libgcrypt "
     "libgpg-error"
 ).split()
