@@ -1107,7 +1107,8 @@ hurd-servers: hurd mig parted libpciaccess
 	        --libexecdir=$(HURD_LIBEXECDIR) \
 	        --with-parted --without-libtirpc --without-libdaemon \
 	        --without-rump --without-acpica --without-libcrypt --disable-profile && \
-	    sed -e 's/MASTER_HURD_VERSION/"$(shell sed -n "s/^package-version := //p" $(BUILD)/hurd-servers/config.make)"/' \
+	    hurd_version=$$(sed -n 's/^package-version := //p' config.make); \
+	    sed -e "s/MASTER_HURD_VERSION/\"$$hurd_version\"/" \
 	        < $(BUILD)/hurd-servers-src/version.h.in > $(BUILD)/hurd-servers/version.h && \
 	    PATH=$(PREFIX)/bin:$$PATH CFLAGS="$(CFLAGS)" make -C libshouldbeinlibc -j$(NPROC) && \
 	    PATH=$(PREFIX)/bin:$$PATH CFLAGS="$(CFLAGS)" make -C libihash -j$(NPROC) && \
