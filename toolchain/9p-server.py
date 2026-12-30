@@ -23,6 +23,7 @@ import stat
 import struct
 import sys
 import threading
+import time
 from pathlib import Path
 
 # 9P2000.L message types (see 9p.h)
@@ -42,6 +43,8 @@ TSETATTR = 26
 RSETATTR = 27
 TREADDIRECTORY = 40
 RREADDIRECTORY = 41
+TFSYNC = 50
+RFSYNC = 51
 
 # Core 9P types (shared with 9P2000.L)
 TVERSION = 100
@@ -518,45 +521,60 @@ class Conn:
         self.send(RGETATTR, tag, out)
 
     def t_26(self, tag, body):  # Tsetattr
-        (fid, valid) = struct.unpack_from("<I I", body, 0)
-        p = 8
+        (fid, valid, mode, uid, gid, size,
+         atime_sec, atime_nsec, mtime_sec, mtime_nsec) = (
+            struct.unpack_from("<I I I I I Q Q Q Q Q", body, 0))
         path = self.fids.get(fid)
         if path is None:
             self.rerror(tag, "fid not found", 2)
             return
         try:
             if valid & SETATTR_MODE:
-                (mode,) = struct.unpack_from("<I", body, p); p += 4
                 os.chmod(path, mode & 0o7777)
-            if valid & SETATTR_UID:
-                (uid,) = struct.unpack_from("<I", body, p); p += 4
+            if valid & (SETATTR_UID | SETATTR_GID):
                 try:
-                    os.chown(path, uid, -1)
-                except OSError:
-                    pass
-            if valid & SETATTR_GID:
-                (gid,) = struct.unpack_from("<I", body, p); p += 4
-                try:
-                    os.chown(path, -1, gid)
+                    os.chown(path,
+                             uid if valid & SETATTR_UID else -1,
+                             gid if valid & SETATTR_GID else -1)
                 except OSError:
                     pass
             if valid & SETATTR_SIZE:
-                (size,) = struct.unpack_from("<Q", body, p); p += 8
-                with open(path, "r+b") as f:
-                    f.truncate(size)
-            atime = mtime = None
+                os.truncate(path, size)
+            now_ns = time.time_ns()
+            atime_ns = mtime_ns = None
             if valid & SETATTR_ATIME:
-                (atime, _atime_nsec) = struct.unpack_from("<Q Q", body, p); p += 16
+                atime_ns = (atime_sec * 1_000_000_000 + atime_nsec
+                            if valid & SETATTR_ATIME_SET else now_ns)
             if valid & SETATTR_MTIME:
-                (mtime, _mtime_nsec) = struct.unpack_from("<Q Q", body, p); p += 16
-            if atime is not None or mtime is not None:
+                mtime_ns = (mtime_sec * 1_000_000_000 + mtime_nsec
+                            if valid & SETATTR_MTIME_SET else now_ns)
+            if atime_ns is not None or mtime_ns is not None:
                 st = path.stat()
-                os.utime(path, (atime if atime is not None else st.st_atime,
-                                mtime if mtime is not None else st.st_mtime))
+                os.utime(path, ns=(
+                    atime_ns if atime_ns is not None else st.st_atime_ns,
+                    mtime_ns if mtime_ns is not None else st.st_mtime_ns))
         except OSError as exc:
             self.rerror(tag, str(exc), exc.errno or 5)
             return
         self.send(RSETATTR, tag, b"")
+
+    def t_50(self, tag, body):  # Tfsync
+        (fid, datasync) = struct.unpack_from("<I I", body, 0)
+        f = self.open_files.get(fid)
+        if f is None:
+            self.rerror(tag, "fid not open", 9)
+            return
+        try:
+            f.flush()
+            if not isinstance(f, _DirHandle):
+                if datasync and hasattr(os, "fdatasync"):
+                    os.fdatasync(f.fileno())
+                else:
+                    os.fsync(f.fileno())
+        except OSError as exc:
+            self.rerror(tag, str(exc), exc.errno or 5)
+            return
+        self.send(RFSYNC, tag, b"")
 
     def t_40(self, tag, body):  # Tlreaddir
         (fid, offset, count) = struct.unpack_from("<I Q I", body, 0)
