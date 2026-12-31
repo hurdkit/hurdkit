@@ -1,6 +1,7 @@
 /* Shared memory on a tmpfs: the patterns Wayland clients and shm_open users
    rely on, and the file semantics they must not break.
 
+   Compile with: cc -O2 -Wall -o tmpfs-shm tmpfs-shm.c
    Usage: tmpfs-shm DIRECTORY [CYCLES]
    TMPFS_SHM_ONLY=N runs only case N.
 
@@ -213,6 +214,88 @@ shrink_and_regrow (int keep_link)
   return 0;
 }
 
+/* The file holds the pattern up to KEPT and zeros from there to LENGTH.  */
+static int
+cut_at (const unsigned char *data, size_t length, size_t kept)
+{
+  for (size_t i = 0; i < length; i++)
+    if (data[i] != (i < kept ? pattern (i, 9) : 0))
+      {
+        fprintf (stderr, "# byte %zu is %u, cut at %zu\n", i, data[i], kept);
+        return 1;
+      }
+  return 0;
+}
+
+/* A file is cut to KEPT bytes while another process has it mapped, and
+   grows again to twice its old size: by ftruncate, or by writing its last
+   byte.  Everything past the cut reads as zeros, through the file and
+   through the mapping made before the cut.  */
+static int
+regrow_seen_elsewhere (size_t kept, int by_write)
+{
+  char path[4096], byte = 0, zero = 0;
+  size_t length = 4 * page_size, grown = 2 * length;
+  unsigned char *buffer = malloc (grown);
+  int to_child[2], to_parent[2];
+  int fd = new_file (1, path, sizeof path);
+  if (fd < 0 || buffer == NULL || ftruncate (fd, length) < 0
+      || pipe (to_child) < 0 || pipe (to_parent) < 0)
+    return fail ("create");
+
+  pid_t child = fork ();
+  if (child < 0)
+    return fail ("fork");
+  if (child == 0)
+    {
+      close (to_child[1]);
+      close (to_parent[0]);
+      int other = open (path, O_RDWR);
+      if (other < 0)
+        _exit (fail ("open"));
+      unsigned char *map = mmap (NULL, grown, PROT_READ, MAP_SHARED, other, 0);
+      if (map == MAP_FAILED)
+        _exit (fail ("mmap"));
+      /* Wait until the file holds its data, and have every page of it.  */
+      if (read (to_child[0], &byte, 1) != 1 || check (map, length, 0, 9))
+        _exit (1);
+      if (write (to_parent[1], &byte, 1) != 1
+          || read (to_child[0], &byte, 1) != 1)
+        _exit (1);
+      _exit (cut_at (map, grown, kept));
+    }
+  close (to_child[0]);
+  close (to_parent[1]);
+
+  int bad = 0;
+  fill (buffer, length, 0, 9);
+  if (pwrite (fd, buffer, length, 0) != (ssize_t) length
+      || write (to_child[1], &byte, 1) != 1
+      || read (to_parent[0], &byte, 1) != 1)
+    bad = fail ("fill");
+  else if (ftruncate (fd, kept) < 0
+           || (by_write ? pwrite (fd, &zero, 1, grown - 1) != 1
+                        : ftruncate (fd, grown) < 0))
+    bad = fail ("cut and grow");
+  else if (pread (fd, buffer, grown, 0) != (ssize_t) grown)
+    bad = fail ("pread");
+  else
+    bad = cut_at (buffer, grown, kept);
+  if (!bad && write (to_child[1], &byte, 1) != 1)
+    bad = fail ("go");
+  close (to_child[1]);
+  close (to_parent[0]);
+  int status = 0;
+  waitpid (child, &status, 0);
+  unlink (path);
+  if (!WIFEXITED (status) || WEXITSTATUS (status) != 0)
+    {
+      fprintf (stderr, "# the process which had it mapped: status %#x\n", status);
+      return 1;
+    }
+  return bad;
+}
+
 /* msync has nothing to write for memory that only the default pager
    backs, and must not lose it: the data stays, in the mapping and for
    read, pages that were never touched still read as zeros, and the
@@ -390,6 +473,17 @@ static int shrink_linked (void) { return shrink_and_regrow (1); }
 static int many_cycles (void) { return repeated_cycles (cycles); }
 static int msync_file (void) { return msync_keeps_data (1); }
 static int msync_anonymous (void) { return msync_keeps_data (0); }
+static int
+regrow_write_within_page (void) { return regrow_seen_elsewhere (10, 1); }
+static int
+regrow_write_aligned (void) { return regrow_seen_elsewhere (page_size, 1); }
+static int
+regrow_length_aligned (void) { return regrow_seen_elsewhere (page_size, 0); }
+static int
+regrow_length_unaligned (void)
+{
+  return regrow_seen_elsewhere (2 * page_size + 100, 0);
+}
 
 static const struct
 {
@@ -408,6 +502,14 @@ static const struct
     shrink_linked },
   { "msync keeps the data of a mapped file", msync_file },
   { "msync keeps the data of anonymous shared memory", msync_anonymous },
+  { "cut inside the first page, grow by a write: zeros, also in another "
+    "process's mapping", regrow_write_within_page },
+  { "cut at a page boundary, grow by a write: zeros, also in another "
+    "process's mapping", regrow_write_aligned },
+  { "cut at a page boundary, grow by ftruncate: zeros, also in another "
+    "process's mapping", regrow_length_aligned },
+  { "cut inside a later page, grow by ftruncate: zeros, also in another "
+    "process's mapping", regrow_length_unaligned },
 };
 
 int
